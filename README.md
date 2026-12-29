@@ -7,6 +7,14 @@ dynamic colors on Android 12 and later. Older devices use a coral palette.
 The first launch opens Keypad. Later launches remember the last main tab,
 even if you left from Settings. Fresh launches start with a blank number.
 
+## Screenshots
+
+| Contacts | Recents | Keypad | Settings |
+| --- | --- | --- | --- |
+| [![Favorites and contact photos](docs/screenshots/contacts.png)](docs/screenshots/contacts.png) | [![Recent calls and the service used](docs/screenshots/recents.png)](docs/screenshots/recents.png) | [![Keypad with Signal selected automatically](docs/screenshots/keypad.png)](docs/screenshots/keypad.png) | [![Dark theme and automatic calling preferences](docs/screenshots/settings.png)](docs/screenshots/settings.png) |
+
+Select a screenshot to view it full size. All contacts shown are fictional.
+
 ## Calling
 
 Contacts and Recents load available profile thumbnails from Android contacts,
