@@ -88,42 +88,49 @@ class MainActivity : ComponentActivity() {
         }
         var settings by rememberSaveable { mutableStateOf(false) }
         var number by rememberSaveable { mutableStateOf("") }
+        var grid by remember { mutableStateOf(prefs.getBoolean("favoritesGrid", true)) }
         var signal by remember { mutableStateOf(prefs.getBoolean("Signal", true)) }
         var whatsapp by remember { mutableStateOf(prefs.getBoolean("WhatsApp", true)) }
         var recents by remember { mutableStateOf(prefs.history()) }
-        var contacts by remember { mutableStateOf(emptyList<Person>()) }
+        var directory by remember { mutableStateOf(Directory()) }
+        var wantsVideo by rememberSaveable { mutableStateOf(false) }
         var access by remember { mutableStateOf(allowed(READ_CONTACTS)) }
         var loading by remember { mutableStateOf(access) }
         LaunchedEffect(revision) {
             access = allowed(READ_CONTACTS)
             loading = access
-            contacts = if (access) withContext(Dispatchers.IO) {
-                try { people() } catch (_: SecurityException) { emptyList() }
-            } else emptyList()
+            directory = if (access) withContext(Dispatchers.IO) {
+                try { loadDirectory() } catch (_: SecurityException) { Directory() }
+            } else Directory()
+            if (!directory.videoAvailable) wantsVideo = false
             loading = false
         }
         val grant = rememberLauncherForActivityResult(RequestPermission()) {
             revision++
             if (!it) message("Contacts access is optional. You can enable it in Android settings.")
         }
-        val person = remember(contacts, number) { contacts.lookup(number) }
-        fun choicesFor(target: Person?) = routes(target, signal && allowed(CALL_PHONE), whatsapp)
-        val selected = choicesFor(person).first()
+        val signalEnabled = signal && allowed(CALL_PHONE)
+        val canSwitch = directory.videoAvailable && (signalEnabled || whatsapp)
+        val video = wantsVideo && canSwitch
+        val person = remember(directory, number) { directory.lookup(number) }
+        fun choicesFor(target: Person?) = routes(target, signalEnabled, whatsapp, video)
+        val selected = choicesFor(person).firstOrNull()
+        val switchMode: (() -> Unit)? = if (canSwitch) ({ wantsVideo = !video }) else null
         fun launchCall(dialed: String) {
-            val target = contacts.lookup(dialed)
+            val target = directory.lookup(dialed)
             for (service in choicesFor(target)) {
                 try {
-                    startActivity(service.intent(dialed, target))
+                    startActivity(service.intent(dialed, target, video))
                 } catch (_: ActivityNotFoundException) {
                     continue
                 } catch (_: SecurityException) {
                     continue
                 }
-                recents = (listOf(Recent(dialed, service, System.currentTimeMillis())) + recents).take(100)
+                recents = (listOf(Recent(dialed, service, System.currentTimeMillis(), video)) + recents).take(100)
                 prefs.save(recents)
                 return
             }
-            message("No calling app available")
+            message(if (video) "Video unavailable for this number. Switch to audio to call." else "No calling app available")
         }
         BackHandler(settings) { settings = false }
         val titles = listOf("Contacts", "Recents", "Keypad")
@@ -136,13 +143,18 @@ class MainActivity : ComponentActivity() {
                     } else Image(painterResource(R.drawable.cat), null, Modifier.size(48.dp).requiredSize(76.dp))
                     Text(if (settings) "Settings" else if (tab == 2) "Callish" else titles[tab],
                         Modifier.weight(1f).padding(start = 8.dp), fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
+                    if (!settings && video) Text("Video", Modifier.padding(end = 8.dp),
+                        color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
                     if (!settings) FilledTonalIconButton({ settings = true }) {
                         Icon(painterResource(R.drawable.settings), "Settings")
                     }
                 }
                 Box(Modifier.weight(1f).widthIn(max = 560.dp).fillMaxWidth()) {
                     when {
-                        settings -> Settings(theme, changeTheme, signal, whatsapp, { service, value ->
+                        settings -> Settings(theme, changeTheme, grid, { enabled ->
+                            grid = enabled
+                            prefs.edit().putBoolean("favoritesGrid", enabled).apply()
+                        }, signal, whatsapp, { service, value ->
                             if (service == Service.Signal) signal = value else whatsapp = value
                             prefs.edit().putBoolean(service.name, value).apply()
                         }, { recents = emptyList(); prefs.save(recents) }, {
@@ -150,13 +162,18 @@ class MainActivity : ComponentActivity() {
                                 startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/tannerspaw")))
                             } catch (_: ActivityNotFoundException) { message("No browser installed") }
                         })
-                        tab == 0 -> Contacts(contacts, access, loading, { grant.launch(READ_CONTACTS) }, ::launchCall)
+                        tab == 0 -> Contacts(directory.people, grid, access, loading, video, canSwitch,
+                            { choicesFor(directory.lookup(it)).firstOrNull()?.title ?: "No video" },
+                            { grant.launch(READ_CONTACTS) }, ::launchCall)
                         tab == 1 && loading -> LinearProgressIndicator(Modifier.fillMaxWidth())
-                        tab == 1 -> Recents(recents, contacts, ::launchCall)
-                        else -> Keypad(number, person?.name, selected, loading, access,
+                        tab == 1 -> Recents(recents, directory, video, canSwitch, ::launchCall)
+                        else -> Keypad(number, person?.name, selected, loading, access, video,
                             { grant.launch(READ_CONTACTS) }, { number = it }) {
                             launchCall(number)
                         }
+                    }
+                    if (!settings && tab != 2 && switchMode != null) {
+                        ModeButton(video, switchMode, Modifier.align(Alignment.BottomEnd).padding(16.dp))
                     }
                 }
                 if (!settings) NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer,
@@ -167,5 +184,15 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ModeButton(video: Boolean, toggle: () -> Unit, modifier: Modifier = Modifier) {
+    val colors = MaterialTheme.colorScheme
+    FloatingActionButton(onClick = toggle, modifier = modifier.size(64.dp),
+        containerColor = colors.primaryContainer, contentColor = colors.onPrimaryContainer) {
+        Icon(painterResource(if (video) R.drawable.call else R.drawable.video),
+            if (video) "Switch to audio calls" else "Switch to video calls", Modifier.size(28.dp))
     }
 }

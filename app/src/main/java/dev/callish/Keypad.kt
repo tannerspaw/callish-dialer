@@ -21,7 +21,8 @@ private val letters = listOf("", "ABC", "DEF", "GHI", "JKL", "MNO", "PQRS", "TUV
 fun formatted(number: String) = PhoneNumberUtils.formatNumber(number, Locale.getDefault().country) ?: number
 
 @Composable
-fun Keypad(number: String, name: String?, service: Service, loading: Boolean, access: Boolean,
+fun Keypad(number: String, name: String?, service: Service?, loading: Boolean, access: Boolean,
+           video: Boolean,
            grant: () -> Unit, edit: (String) -> Unit, call: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val haptic = LocalView.current
@@ -82,10 +83,17 @@ fun Keypad(number: String, name: String?, service: Service, loading: Boolean, ac
                 Row(Modifier.weight(.94f).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Button(call, Modifier.weight(1f).fillMaxHeight(),
-                        enabled = !loading && number.any { it.isDigit() || it in "*#" }) {
-                        Icon(painterResource(R.drawable.call), null, Modifier.size(26.dp))
+                        contentPadding = PaddingValues(horizontal = 8.dp),
+                        enabled = service != null && !loading && number.any { it.isDigit() || it in "*#" }) {
+                        Icon(painterResource(if (video) R.drawable.video else R.drawable.call), null, Modifier.size(26.dp))
                         Spacer(Modifier.width(10.dp))
-                        Text(if (number.isEmpty()) "Call" else if (service == Service.Mobile) "Open phone" else "Call via $service",
+                        Text(when {
+                            number.isEmpty() -> if (video) "Video call" else "Call"
+                            service == null -> "No video"
+                            service == Service.Mobile -> "Open phone"
+                            video -> "Video via $service"
+                            else -> "Call via $service"
+                        },
                             fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
                     }
                     Box(Modifier.size(68.dp).combinedClickable(onLongClickLabel = "Clear number",

@@ -1,5 +1,8 @@
 package dev.callish
 
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.widget.Toast
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.text.format.DateUtils
@@ -12,6 +15,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.IOException
 import androidx.compose.foundation.*
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.*
@@ -57,31 +62,75 @@ private fun thumbnail(uri: Uri?): ImageBitmap? {
 }
 
 @Composable
-private fun Entry(person: Person?, number: String, detail: String, call: (String) -> Unit) {
-    val name = person?.name
-    val photo = thumbnail(person?.thumbnail)
-    Row(Modifier.fillMaxWidth().clickable(onClickLabel = "Call") { call(number) }.padding(16.dp, 11.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-        val colors = listOf(palette.primaryContainer to palette.onPrimaryContainer,
-            palette.secondaryContainer to palette.onSecondaryContainer, palette.tertiaryContainer to palette.onTertiaryContainer)
-        val (bg, fg) = colors[(name?.firstOrNull()?.code ?: 0) % 3]
-        Box(Modifier.size(52.dp).background(bg, CircleShape), contentAlignment = Alignment.Center) {
-            if (photo != null) Image(photo, null, Modifier.fillMaxSize().clip(CircleShape),
-                contentScale = ContentScale.Crop)
-            else if (name != null) Text(name.take(1).uppercase(), fontSize = 22.sp, color = fg)
-            else Icon(painterResource(R.drawable.call), null, tint = fg)
-        }
-        Column(Modifier.weight(1f)) {
-            Text(name ?: formatted(number), fontWeight = FontWeight.Medium, fontSize = 18.sp,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(detail, style = MaterialTheme.typography.bodyMedium, color = palette.onSurfaceVariant)
-        }
-        Icon(painterResource(R.drawable.call), null, tint = palette.primary)
+private fun Avatar(name: String?, photo: ImageBitmap?) {
+    val colors = listOf(palette.primaryContainer to palette.onPrimaryContainer,
+        palette.secondaryContainer to palette.onSecondaryContainer, palette.tertiaryContainer to palette.onTertiaryContainer)
+    val (bg, fg) = colors[(name?.firstOrNull()?.code ?: 0) % 3]
+    Box(Modifier.size(52.dp).background(bg, CircleShape), contentAlignment = Alignment.Center) {
+        if (photo != null) Image(photo, null, Modifier.fillMaxSize().clip(CircleShape),
+            contentScale = ContentScale.Crop)
+        else if (name != null) Text(name.take(1).uppercase(), fontSize = 22.sp, color = fg)
+        else Icon(painterResource(R.drawable.call), null, tint = fg)
     }
 }
 
 @Composable
-fun Contacts(people: List<Person>, access: Boolean, loading: Boolean, grant: () -> Unit, call: (String) -> Unit) {
+private fun Entry(person: Person?, number: String, detail: String, call: (String) -> Unit,
+                  modifier: Modifier = Modifier, tile: Boolean = false,
+                  route: String? = null, video: Boolean = false) {
+    val name = person?.name
+    val photo = thumbnail(person?.thumbnail)
+    val context = LocalContext.current
+    val edit: (() -> Unit)? = person?.contactUri?.let { uri ->
+        {
+            try {
+                context.startActivity(Intent(Intent.ACTION_EDIT, uri))
+            } catch (_: ActivityNotFoundException) {
+                Toast.makeText(context, "No contact editor installed", Toast.LENGTH_SHORT).show()
+            } catch (_: SecurityException) {
+                Toast.makeText(context, "Edit this contact in your Contacts app", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+    val caption = listOfNotNull(person?.label, route).joinToString("  ·  ")
+    val action = Modifier.combinedClickable(onClickLabel = if (video) "Video call" else "Call", onClick = { call(number) },
+        onLongClickLabel = "Edit contact and number labels", onLongClick = edit)
+    if (tile) {
+        Column(modifier.clip(RoundedCornerShape(24.dp)).background(palette.surfaceContainer)
+            .then(action).padding(horizontal = 8.dp, vertical = 14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+            Avatar(name, photo)
+            Spacer(Modifier.height(6.dp))
+            Text(name ?: detail, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center,
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (caption.isNotBlank()) {
+                Text(caption, style = MaterialTheme.typography.labelMedium, color = palette.primary,
+                    textAlign = TextAlign.Center)
+            }
+            Text(detail, style = MaterialTheme.typography.bodySmall, color = palette.onSurfaceVariant,
+                textAlign = TextAlign.Center)
+        }
+        return
+    }
+    Row(Modifier.fillMaxWidth().then(action).padding(16.dp, 11.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        Avatar(name, photo)
+        Column(Modifier.weight(1f)) {
+            Text(name ?: formatted(number), fontWeight = FontWeight.Medium, fontSize = 18.sp,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (route != null) Text(caption, style = MaterialTheme.typography.labelMedium, color = palette.primary)
+            Text(if (route == null) listOfNotNull(person?.label, detail).joinToString("  ·  ") else detail,
+                style = MaterialTheme.typography.bodyMedium, color = palette.onSurfaceVariant)
+        }
+        Icon(painterResource(if (video) R.drawable.video else R.drawable.call), null,
+            tint = if (route == "No video") palette.outline else palette.primary)
+    }
+}
+
+@Composable
+fun Contacts(people: List<Person>, grid: Boolean, access: Boolean, loading: Boolean,
+             video: Boolean, canSwitch: Boolean, routeFor: (String) -> String,
+             grant: () -> Unit, call: (String) -> Unit) {
     var query by remember { mutableStateOf("") }
     when {
         !access -> Empty("Connect contacts", "Find people and their Signal or WhatsApp calling shortcuts. Your contacts stay on this device.") {
@@ -97,29 +146,54 @@ fun Contacts(people: List<Person>, access: Boolean, loading: Boolean, grant: () 
                 people.filter { it.name.contains(query.trim(), true) || it.number.contains(query.trim()) }
                     .partition { it.favorite }
             }
-            LazyColumn {
-                if (favorites.isNotEmpty()) {
-                    item { Label("Favorites") }
-                    items(favorites) { Entry(it, it.number, formatted(it.number), call) }
-                    if (others.isNotEmpty()) item { Label("Other contacts") }
-                } else if (others.isEmpty()) {
-                    item { Label("No matches") }
+            val favoriteRows = if (grid) (favorites.size + 1) / 2 else favorites.size
+            val stops = remember(favoriteRows, others) { alphabetStops(favoriteRows, others) }
+            val state = rememberLazyListState()
+            LaunchedEffect(query) { state.scrollToItem(0) }
+            Box(Modifier.fillMaxSize()) {
+                LazyColumn(state = state, contentPadding = PaddingValues(end = 12.dp, bottom = if (canSwitch) 96.dp else 0.dp)) {
+                    if (favorites.isNotEmpty()) {
+                        item { Label("Favorites") }
+                        if (grid) {
+                            items(favoriteRows) { row ->
+                                Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, bottom = 10.dp)
+                                    .height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    repeat(2) { column ->
+                                        val contact = favorites.getOrNull(row * 2 + column)
+                                        if (contact == null) Spacer(Modifier.weight(1f))
+                                        else Entry(contact, contact.number, formatted(contact.number), call,
+                                            Modifier.weight(1f).fillMaxHeight(), tile = true,
+                                            route = routeFor(contact.number), video = video)
+                                    }
+                                }
+                            }
+                        } else {
+                            items(favorites) { Entry(it, it.number, formatted(it.number), call, route = routeFor(it.number), video = video) }
+                        }
+                        if (others.isNotEmpty()) item { Label("Other contacts") }
+                    } else if (others.isEmpty()) {
+                        item { Label("No matches") }
+                    }
+                    items(others) { Entry(it, it.number, formatted(it.number), call, route = routeFor(it.number), video = video) }
                 }
-                items(others) { Entry(it, it.number, formatted(it.number), call) }
+                Box(Modifier.fillMaxSize().padding(bottom = if (canSwitch) 96.dp else 0.dp)) {
+                    AlphabetScroll(state, stops)
+                }
             }
         }
     }
 }
 
 @Composable
-fun Recents(history: List<Recent>, people: List<Person>, call: (String) -> Unit) {
+fun Recents(history: List<Recent>, directory: Directory, video: Boolean, canSwitch: Boolean, call: (String) -> Unit) {
     if (history.isEmpty()) Empty("No recent calls", "Calls you start with Callish will appear here.")
-    else LazyColumn {
+    else LazyColumn(contentPadding = PaddingValues(bottom = if (canSwitch) 96.dp else 0.dp)) {
         item { Label("Started with Callish") }
         items(history) { recent ->
-            val person = people.firstOrNull { it.matches(recent.number) }
+            val person = directory.lookup(recent.number)
             val time = DateUtils.getRelativeTimeSpanString(recent.time, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS)
-            Entry(person, recent.number, "${recent.service}  ·  $time", call)
+            val route = recent.service.title + if (recent.video) " video" else ""
+            Entry(person, recent.number, "$route  ·  $time", call, video = video)
         }
     }
 }
@@ -138,7 +212,8 @@ private fun Group(content: @Composable ColumnScope.() -> Unit) {
 }
 
 @Composable
-fun Settings(theme: Int, changeTheme: (Int) -> Unit, signal: Boolean, whatsapp: Boolean,
+fun Settings(theme: Int, changeTheme: (Int) -> Unit, grid: Boolean, changeGrid: (Boolean) -> Unit,
+             signal: Boolean, whatsapp: Boolean,
              toggle: (Service, Boolean) -> Unit, clear: () -> Unit, github: () -> Unit) {
     var confirm by remember { mutableStateOf(false) }
     Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
@@ -152,6 +227,12 @@ fun Settings(theme: Int, changeTheme: (Int) -> Unit, signal: Boolean, whatsapp: 
                     }
                 }
             }
+            HorizontalDivider(Modifier.padding(horizontal = 18.dp))
+            Row(Modifier.fillMaxWidth().toggleable(grid, role = Role.Switch, onValueChange = changeGrid)
+                .padding(18.dp, 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Show favorites as a grid", Modifier.weight(1f).padding(end = 8.dp))
+                Switch(grid, onCheckedChange = null)
+            }
         }
         Label("Automatic calling")
         Group {
@@ -163,7 +244,7 @@ fun Settings(theme: Int, changeTheme: (Int) -> Unit, signal: Boolean, whatsapp: 
                 }
             }
             HorizontalDivider(Modifier.padding(horizontal = 18.dp))
-            Text("Callish tries Signal first, then WhatsApp, using voice shortcuts in your contacts. Otherwise it opens your phone dialer.",
+            Text("Callish tries Signal first, then WhatsApp, using shortcuts in your contacts. Audio calls can fall back to your phone dialer.",
                 Modifier.padding(18.dp), style = MaterialTheme.typography.bodyMedium, color = palette.onSurfaceVariant)
         }
         Label("Privacy")

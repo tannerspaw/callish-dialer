@@ -3,12 +3,17 @@ package dev.callish
 import android.Manifest
 import android.content.*
 import android.database.MatrixCursor
+import android.content.pm.ActivityInfo
+import android.content.pm.ApplicationInfo
+import android.content.pm.ResolveInfo
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.net.Uri
 import android.provider.ContactsContract
 import android.provider.ContactsContract.CommonDataKinds.Phone
 import androidx.compose.ui.test.*
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
 import org.junit.*
@@ -33,13 +38,22 @@ class ScreenTest {
         override fun query(uri: Uri, projection: Array<out String>?, selection: String?,
                            args: Array<out String>?, order: String?) = MatrixCursor(projection!!).apply {
             listOf("Alex Morgan", "Ari Chen", "Bella Park", "Cameron Lee", "Eli Rivera",
-                "Jamie Brooks", "Maya Patel", "Noah Bell", "Sam Jones").forEachIndexed { i, name ->
-                val n = "415555010$i"
+                "Jamie Brooks", "Maya Patel", "Noah Bell", "Sam Jones", "Tara Moss", "Uma Hill",
+                "Vera Fox", "Will Hill", "Xander West", "Yuri Lin", "Zoe Lake").forEachIndexed { i, name ->
+                val n = (4155550100L + i).toString()
                 addRow(arrayOf<Any?>(i+1, name, Phone.CONTENT_ITEM_TYPE, n, i+1, "+1$n",
                     if (i == 0) "content://com.android.contacts/contacts/1/photo" else null,
-                    if (i == 0 || i == 3) 1 else 0))
-                if (i % 2 == 0) addRow(arrayOf<Any?>(i+1, name, Service.Signal.mime, "+1$n", 50+i, null, null, 0))
-                if (i % 3 == 0) addRow(arrayOf<Any?>(i+1, name, Service.WhatsApp.mime, "1$n@s.whatsapp.net", 70+i, null, null, 0))
+                    if (i == 0 || i == 3) 1 else 0,
+                    when (i % 4) {
+                        1 -> Phone.TYPE_WORK
+                        2 -> Phone.TYPE_HOME
+                        3 -> Phone.TYPE_CUSTOM
+                        else -> Phone.TYPE_MOBILE
+                    }, if (i % 4 == 3) "Studio" else null, "key$i"))
+                if (i == 0) addRow(arrayOf<Any?>(i+1, name, Service.Signal.videoMime, "+1$n", 90+i, null, null, 0, null, null, null))
+                if (i % 3 == 0 || i == 2) addRow(arrayOf<Any?>(i+1, name, Service.WhatsApp.videoMime, "1$n@s.whatsapp.net", 110+i, null, null, 0, null, null, null))
+                if (i % 2 == 0) addRow(arrayOf<Any?>(i+1, name, Service.Signal.mime, "+1$n", 50+i, null, null, 0, null, null, null))
+                if (i % 3 == 0) addRow(arrayOf<Any?>(i+1, name, Service.WhatsApp.mime, "1$n@s.whatsapp.net", 70+i, null, null, 0, null, null, null))
             }
         }
     }
@@ -106,7 +120,43 @@ class ScreenTest {
         }
     }
 
+    private fun registerHandler(service: Service, video: Boolean, id: Long) {
+        val app = RuntimeEnvironment.getApplication()
+        val intent = Intent(Intent.ACTION_VIEW).setPackage(service.pkg).setDataAndType(
+            ContentUris.withAppendedId(ContactsContract.Data.CONTENT_URI, id),
+            if (video) service.videoMime else service.mime)
+        Shadows.shadowOf(app.packageManager).addResolveInfoForIntent(intent, ResolveInfo().apply {
+            isDefault = true
+            activityInfo = ActivityInfo().apply {
+                packageName = service.pkg
+                name = service.pkg + ".CallActivity"
+                exported = true
+                enabled = true
+                applicationInfo = ApplicationInfo().apply { packageName = service.pkg; enabled = true }
+            }
+        })
+    }
+
+    @Test fun missingVideoHandlersKeepSwitchHidden() {
+        val app = RuntimeEnvironment.getApplication()
+        Shadows.shadowOf(app).grantPermissions(Manifest.permission.READ_CONTACTS, Manifest.permission.CALL_PHONE)
+        ShadowContentResolver.registerProviderInternal(ContactsContract.AUTHORITY, Directory().apply { attachInfo(app, null) })
+        Assert.assertFalse(app.loadDirectory().videoAvailable)
+        registerHandler(Service.Signal, true, 90)
+        Assert.assertFalse(app.loadDirectory().videoAvailable)
+        ActivityScenario.launch(MainActivity::class.java).use {
+            ui.onNodeWithText("Contacts").performClick()
+            ui.waitUntil(10000) { ui.onAllNodesWithText("Alex Morgan").fetchSemanticsNodes().isNotEmpty() }
+            ui.onNodeWithContentDescription("Switch to video calls").assertDoesNotExist()
+            ui.onAllNodesWithText("Mobile  ·  Phone")[0].assertIsDisplayed()
+        }
+    }
+
     @Test fun screensAndPriority() {
+        registerHandler(Service.Signal, false, 50)
+        registerHandler(Service.WhatsApp, false, 70)
+        registerHandler(Service.Signal, true, 90)
+        registerHandler(Service.WhatsApp, true, 110)
         val app = RuntimeEnvironment.getApplication()
         Shadows.shadowOf(app).grantPermissions(Manifest.permission.READ_CONTACTS, Manifest.permission.CALL_PHONE)
         ShadowContentResolver.registerProviderInternal(ContactsContract.AUTHORITY, Directory().apply {
@@ -147,7 +197,47 @@ class ScreenTest {
             val favorite = ui.onNodeWithText("Cameron Lee").fetchSemanticsNode()
             val other = ui.onNodeWithText("Ari Chen").fetchSemanticsNode()
             Assert.assertTrue(favorite.boundsInRoot.top < other.boundsInRoot.top)
-            capture("contacts")
+            ui.onAllNodesWithText("Mobile", substring = true)[0].assertIsDisplayed()
+            ui.onAllNodesWithText("Work", substring = true)[0].assertIsDisplayed()
+            ui.onAllNodesWithText("Studio", substring = true)[0].assertIsDisplayed()
+            val initialLeft = ui.onNodeWithText("Alex Morgan").fetchSemanticsNode().boundsInRoot
+            Assert.assertTrue(initialLeft.right <= favorite.boundsInRoot.left)
+            ui.onAllNodesWithText("Mobile  ·  Signal")[0].assertIsDisplayed()
+            ui.onAllNodesWithText("Studio  ·  WhatsApp")[0].assertIsDisplayed()
+            ui.onAllNodesWithText("Work  ·  Phone")[0].assertIsDisplayed()
+            capture("grid")
+            ui.onNodeWithText("Ari Chen").performTouchInput { longClick() }
+            scenario.onActivity {
+                val edit = Shadows.shadowOf(it).nextStartedActivity
+                Assert.assertEquals(Intent.ACTION_EDIT, edit.action)
+                Assert.assertEquals("2", edit.data?.lastPathSegment)
+            }
+            val handle = ui.onNodeWithContentDescription("Scroll by letter")
+            val list = ui.onNode(hasScrollAction() and hasAnyDescendant(hasText("Alex Morgan")))
+            list.performTouchInput {
+                down(center)
+                moveBy(Offset(0f, -120f))
+                advanceEventTime(300)
+                up()
+            }
+            handle.assertIsDisplayed().performTouchInput {
+                down(center)
+                moveBy(Offset(0f, 460f))
+            }
+            capture("alphabet")
+            handle.performTouchInput {
+                moveBy(Offset(0f, 1200f))
+                up()
+            }
+            ui.onNodeWithText("Zoe Lake").assertIsDisplayed()
+            handle.performTouchInput {
+                down(center)
+                moveBy(Offset(0f, -1800f))
+                up()
+            }
+            ui.onNodeWithText("Favorites").assertIsDisplayed()
+            ui.mainClock.advanceTimeBy(2600)
+            handle.assertDoesNotExist()
             fun assertHandoff(service: Service, tab: String) {
                 ui.onNode(hasText(tab) and isSelected()).assertExists()
                 scenario.onActivity {
@@ -161,6 +251,26 @@ class ScreenTest {
                     }
                 }
             }
+            ui.onNodeWithContentDescription("Settings").performClick()
+            val option = "Show favorites as a grid"
+            ui.onNodeWithText(option).assertIsOn().performClick().assertIsOff()
+            ui.onNodeWithContentDescription("Back").performClick()
+            scenario.recreate()
+            ui.waitUntil(10000) { ui.onAllNodesWithText("Alex Morgan").fetchSemanticsNodes().isNotEmpty() }
+            ui.waitUntil(10000) { ui.onAllNodesWithText("A", useUnmergedTree = true).fetchSemanticsNodes().size == 1 }
+            val left = ui.onNodeWithText("Alex Morgan").fetchSemanticsNode().boundsInRoot
+            val right = ui.onNodeWithText("Cameron Lee").fetchSemanticsNode().boundsInRoot
+            Assert.assertTrue(left.bottom <= right.top)
+            capture("contacts")
+            ui.onNodeWithContentDescription("Settings").performClick()
+            ui.onNodeWithText(option).assertIsOff().performClick().assertIsOn()
+            ui.onNodeWithContentDescription("Back").performClick()
+            ui.onNodeWithText("Cameron Lee").performTouchInput { longClick() }
+            scenario.onActivity {
+                val edit = Shadows.shadowOf(it).nextStartedActivity
+                Assert.assertEquals(Intent.ACTION_EDIT, edit.action)
+                Assert.assertEquals("4", edit.data?.lastPathSegment)
+            }
             tap("Alex Morgan")
             assertHandoff(Service.Signal, "Contacts")
             tap("Keypad")
@@ -168,9 +278,39 @@ class ScreenTest {
             "4155550100".forEach { tap(it.toString()) }
             ui.onNodeWithText("Call via Signal").assertExists()
             capture("keypad")
+            ui.onNodeWithContentDescription("Switch to video calls").assertDoesNotExist()
+            tap("Contacts")
+            ui.onNodeWithContentDescription("Switch to video calls").assertWidthIsAtLeast(64.dp).assertHeightIsAtLeast(64.dp).performClick()
+            tap("Keypad")
+            ui.onNodeWithContentDescription("Switch to audio calls").assertDoesNotExist()
+            ui.onNodeWithText("Video via Signal").assertExists()
+            capture("video-keypad")
+            tap("Contacts")
+            ui.waitUntil(10000) { ui.onAllNodesWithText("A", useUnmergedTree = true).fetchSemanticsNodes().size == 1 }
+            ui.onAllNodesWithText("Home  ·  WhatsApp")[0].assertIsDisplayed()
+            ui.onAllNodesWithText("Work  ·  No video")[0].assertIsDisplayed()
+            capture("video")
+            tap("Ari Chen")
+            scenario.onActivity { Assert.assertNull(Shadows.shadowOf(it).nextStartedActivity) }
+            tap("Alex Morgan")
+            scenario.onActivity {
+                val action = Shadows.shadowOf(it).nextStartedActivity
+                Assert.assertEquals("vnd.android.cursor.item/vnd.org.thoughtcrime.securesms.videocall", action.type)
+                Assert.assertEquals("90", action.data?.lastPathSegment)
+            }
+            tap("Cameron Lee")
+            scenario.onActivity {
+                val action = Shadows.shadowOf(it).nextStartedActivity
+                Assert.assertEquals("vnd.android.cursor.item/vnd.com.whatsapp.video.call", action.type)
+                Assert.assertEquals("113", action.data?.lastPathSegment)
+                Assert.assertTrue(it.getSharedPreferences("calls", 0).history().first().video)
+            }
+            ui.onNodeWithContentDescription("Switch to audio calls").assertWidthIsAtLeast(64.dp).assertHeightIsAtLeast(64.dp).performClick()
+            tap("Keypad")
             ui.onNodeWithContentDescription("Settings").performClick()
             tap("Dark")
             capture("settings")
+            ui.onNodeWithText(option).assertIsOn().performClick().assertIsOff()
             tap("Signal")
             ui.onNodeWithContentDescription("Back").performClick()
             ui.onNodeWithText("Call via WhatsApp").assertExists()
