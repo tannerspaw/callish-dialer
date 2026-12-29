@@ -1,0 +1,37 @@
+plugins {
+    id 'com.android.application' version '8.11.1'
+    id 'org.jetbrains.kotlin.android' version '2.1.21'
+    id 'org.jetbrains.kotlin.plugin.compose' version '2.1.21'
+}
+android {
+    namespace 'dev.callish'
+    compileSdk 36
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    kotlinOptions { jvmTarget = "17" }
+    defaultConfig {
+        applicationId 'com.tannerspaw.callish'
+        minSdk 26
+        targetSdk 36
+        versionCode 3
+        versionName '1.0.2'
+    }
+    buildFeatures { compose true }
+    buildTypes {
+        release {
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt')
+        }
+    }
+    testOptions.unitTests.includeAndroidResources = true
+}
+dependencies {
+    implementation 'androidx.activity:activity-compose:1.11.0'
+    implementation 'androidx.compose.material3:material3:1.5.0-alpha06'
+    testImplementation 'androidx.compose.ui:ui-test-junit4:1.8.2'
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.robolectric:robolectric:4.15.1'
+}
