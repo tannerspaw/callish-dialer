@@ -35,7 +35,7 @@ fun Keypad(number: String, name: String?, service: Service?, loading: Boolean, a
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                 if (number.isEmpty()) {
                     Text("Enter a number", fontSize = 27.sp, color = colors.onSurfaceVariant)
-                    if (!access) TextButton(grant) { Text("Connect contacts for Signal & WhatsApp") }
+                    if (!access) TextButton(grant) { Text("Connect contacts for app calls") }
                     else Text("Hold 0 for +", Modifier.padding(top = 8.dp), color = colors.primary)
                 } else {
                     val display = formatted(number)
@@ -89,9 +89,9 @@ fun Keypad(number: String, name: String?, service: Service?, loading: Boolean, a
                         Spacer(Modifier.width(10.dp))
                         Text(when {
                             number.isEmpty() -> if (video) "Video call" else "Call"
-                            service == null -> "No video"
+                            service == null -> if (video) "No video" else "Unavailable"
                             service == Service.Mobile -> "Open phone"
-                            video -> "Video via $service"
+                            video -> "Video via ${service.title}"
                             else -> "Call via $service"
                         },
                             fontWeight = FontWeight.SemiBold, fontSize = 18.sp)

@@ -1,5 +1,8 @@
 package dev.callish
 
+import android.os.Build
+import android.view.HapticFeedbackConstants
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -45,6 +48,9 @@ internal fun BoxScope.AlphabetScroll(state: LazyListState, stops: List<Stop>) {
     val opacity by animateFloatAsState(if (visible) 1f else 0f, label = "Scroll handle")
     if (opacity == 0f && !visible) return
 
+    val view = LocalView.current
+    val tick = if (Build.VERSION.SDK_INT >= 34) HapticFeedbackConstants.SEGMENT_TICK
+        else HapticFeedbackConstants.CLOCK_TICK
     val last = stops.lastIndex
     val current by remember(state, stops) {
         derivedStateOf {
@@ -76,18 +82,25 @@ internal fun BoxScope.AlphabetScroll(state: LazyListState, stops: List<Stop>) {
                     true
                 }
             }
-            .pointerInput(stops, travel) {
+            .pointerInput(stops, travel, view) {
                 awaitEachGesture {
                     val down = awaitFirstDown()
                     down.consume()
                     val origin = start
+                    var previousStop = (origin * last).roundToInt()
                     drag = origin
                     try {
                         verticalDrag(down.id) { change ->
                             // Use deltas so several events can arrive before the handle is redrawn.
                             val next = ((drag ?: origin) + (change.position.y - change.previousPosition.y) / travel).coerceIn(0f, 1f)
                             drag = next
-                            state.requestScrollToItem(stops[(next * last).roundToInt()].index)
+                            val nextStop = (next * last).roundToInt()
+                            if (nextStop != previousStop) {
+                                // One tick per displayed change, even when a fast drag skips letters.
+                                previousStop = nextStop
+                                view.performHapticFeedback(tick)
+                                state.requestScrollToItem(stops[nextStop].index)
+                            }
                             change.consume()
                         }
                     } finally {

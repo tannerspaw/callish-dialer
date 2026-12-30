@@ -1,6 +1,8 @@
 package dev.callish
 
 import android.Manifest
+import android.view.HapticFeedbackConstants
+import androidx.core.view.allViews
 import android.content.*
 import android.database.MatrixCursor
 import android.content.pm.ActivityInfo
@@ -37,6 +39,11 @@ class ScreenTest {
         override fun update(uri: Uri, values: ContentValues?, selection: String?, args: Array<out String>?) = 0
         override fun query(uri: Uri, projection: Array<out String>?, selection: String?,
                            args: Array<out String>?, order: String?) = MatrixCursor(projection!!).apply {
+            if (uri == ContactsContract.RawContacts.CONTENT_URI) {
+                addRow(arrayOf<Any?>(804L, "14155550104"))
+                addRow(arrayOf<Any?>(805L, "14155550999"))
+                return@apply
+            }
             listOf("Alex Morgan", "Ari Chen", "Bella Park", "Cameron Lee", "Eli Rivera",
                 "Jamie Brooks", "Maya Patel", "Noah Bell", "Sam Jones", "Tara Moss", "Uma Hill",
                 "Vera Fox", "Will Hill", "Xander West", "Yuri Lin", "Zoe Lake").forEachIndexed { i, name ->
@@ -49,11 +56,15 @@ class ScreenTest {
                         2 -> Phone.TYPE_HOME
                         3 -> Phone.TYPE_CUSTOM
                         else -> Phone.TYPE_MOBILE
-                    }, if (i % 4 == 3) "Studio" else null, "key$i"))
-                if (i == 0) addRow(arrayOf<Any?>(i+1, name, Service.Signal.videoMime, "+1$n", 90+i, null, null, 0, null, null, null))
-                if (i % 3 == 0 || i == 2) addRow(arrayOf<Any?>(i+1, name, Service.WhatsApp.videoMime, "1$n@s.whatsapp.net", 110+i, null, null, 0, null, null, null))
-                if (i % 2 == 0) addRow(arrayOf<Any?>(i+1, name, Service.Signal.mime, "+1$n", 50+i, null, null, 0, null, null, null))
-                if (i % 3 == 0) addRow(arrayOf<Any?>(i+1, name, Service.WhatsApp.mime, "1$n@s.whatsapp.net", 70+i, null, null, 0, null, null, null))
+                    }, if (i % 4 == 3) "Studio" else null, "key$i", i+1))
+                if (i in 4..5) {
+                    addRow(arrayOf<Any?>(i+1, name, Service.Telegram.mime, "98765", 150+i, null, null, 0, null, null, null, 800+i))
+                    addRow(arrayOf<Any?>(i+1, name, Service.Telegram.videoMime, "98765", 170+i, null, null, 0, null, null, null, 800+i))
+                }
+                if (i == 0) addRow(arrayOf<Any?>(i+1, name, Service.Signal.videoMime, "+1$n", 90+i, null, null, 0, null, null, null, i+1))
+                if (i % 3 == 0 || i == 2) addRow(arrayOf<Any?>(i+1, name, Service.WhatsApp.videoMime, "1$n@s.whatsapp.net", 110+i, null, null, 0, null, null, null, i+1))
+                if (i % 2 == 0) addRow(arrayOf<Any?>(i+1, name, Service.Signal.mime, "+1$n", 50+i, null, null, 0, null, null, null, i+1))
+                if (i % 3 == 0) addRow(arrayOf<Any?>(i+1, name, Service.WhatsApp.mime, "1$n@s.whatsapp.net", 70+i, null, null, 0, null, null, null, i+1))
             }
         }
     }
@@ -125,16 +136,123 @@ class ScreenTest {
         val intent = Intent(Intent.ACTION_VIEW).setPackage(service.pkg).setDataAndType(
             ContentUris.withAppendedId(ContactsContract.Data.CONTENT_URI, id),
             if (video) service.videoMime else service.mime)
+        registerActivity(intent, service.pkg)
+    }
+
+    private fun registerActivity(intent: Intent, pkg: String) {
+        val app = RuntimeEnvironment.getApplication()
         Shadows.shadowOf(app.packageManager).addResolveInfoForIntent(intent, ResolveInfo().apply {
             isDefault = true
             activityInfo = ActivityInfo().apply {
-                packageName = service.pkg
-                name = service.pkg + ".CallActivity"
+                packageName = pkg
+                name = pkg + ".CallActivity"
                 exported = true
                 enabled = true
-                applicationInfo = ApplicationInfo().apply { packageName = service.pkg; enabled = true }
+                applicationInfo = ApplicationInfo().apply { packageName = pkg; enabled = true }
             }
         })
+    }
+
+    @Test fun meetingLaunchersNeverReceiveContactDetails() {
+        val app = RuntimeEnvironment.getApplication()
+        for (provider in MeetingApp.entries) {
+            registerActivity(provider.launcher(), provider.pkg)
+            Assert.assertTrue(app.openMeeting(provider))
+            val launched = Shadows.shadowOf(app).nextStartedActivity
+            Assert.assertEquals(provider.pkg, launched.getPackage())
+            Assert.assertEquals(Intent.ACTION_MAIN, launched.action)
+            Assert.assertNull(launched.data)
+            Assert.assertNull(launched.extras)
+        }
+    }
+
+    @Test fun meetingSettingsAndContactFallback() {
+        val app = RuntimeEnvironment.getApplication()
+        Shadows.shadowOf(app).grantPermissions(Manifest.permission.READ_CONTACTS, Manifest.permission.CALL_PHONE)
+        ShadowContentResolver.registerProviderInternal(ContactsContract.AUTHORITY, Directory().apply { attachInfo(app, null) })
+        registerHandler(Service.Signal, true, 90)
+        for (provider in MeetingApp.entries) registerActivity(provider.launcher(), provider.pkg)
+        val create = Intent(Intent.ACTION_VIEW, Uri.parse("https://meet.google.com/new")).setPackage(MeetingApp.Google.pkg)
+        registerActivity(create, MeetingApp.Google.pkg)
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            fun tap(value: String) = ui.onNodeWithText(value).performClick()
+            fun icon(value: String) = ui.onNodeWithContentDescription(value)
+            fun settings() {
+                icon("Settings").performClick()
+                ui.onNodeWithText("Meeting service").performScrollTo().performClick()
+            }
+            tap("Contacts")
+            ui.waitUntil(10000) { ui.onAllNodesWithText("Alex Morgan").fetchSemanticsNodes().isNotEmpty() }
+            icon("Switch to video calls").assertDoesNotExist()
+            settings()
+            ui.onNode(hasText("Disabled") and isSelected()).assertExists()
+            scenario.capture("meeting-picker")
+            tap("Google Meet")
+            val fallback = "Offer meetings when direct video is unavailable"
+            ui.onNodeWithText(fallback).performScrollTo().assertIsOn()
+            scenario.capture("meeting-settings")
+            icon("Back").performClick()
+            scenario.recreate()
+            ui.waitUntil(10000) { ui.onAllNodesWithText("Alex Morgan").fetchSemanticsNodes().isNotEmpty() }
+            icon("Create meeting in Google Meet").assertDoesNotExist()
+            icon("Switch to video calls").performClick()
+            ui.onAllNodesWithText("Mobile  ·  Signal")[0].assertIsDisplayed()
+            ui.onAllNodesWithText("Work  ·  Create meeting")[0].assertIsDisplayed()
+            scenario.capture("meetings")
+            tap("Ari Chen")
+            scenario.onActivity {
+                val intent = Shadows.shadowOf(it).nextStartedActivity
+                Assert.assertTrue(create.filterEquals(intent))
+                Assert.assertNull(intent.extras)
+                Assert.assertTrue(it.getSharedPreferences("calls", 0).history().isEmpty())
+            }
+            tap("Alex Morgan")
+            scenario.onActivity {
+                Assert.assertEquals(Service.Signal.videoMime, Shadows.shadowOf(it).nextStartedActivity.type)
+            }
+            tap("Keypad")
+            icon("Create meeting in Google Meet").assertDoesNotExist()
+            tap("Recents")
+            icon("Create meeting in Google Meet").performClick()
+            scenario.onActivity {
+                Assert.assertTrue(create.filterEquals(Shadows.shadowOf(it).nextStartedActivity))
+                Assert.assertEquals(1, it.getSharedPreferences("calls", 0).history().size)
+            }
+            settings()
+            tap("Zoom")
+            ui.onNodeWithText(fallback).performScrollTo().performClick().assertIsOff()
+            icon("Back").performClick()
+            tap("Contacts")
+            ui.onAllNodesWithText("Work  ·  No video")[0].assertIsDisplayed()
+            icon("Create meeting in Zoom").performClick()
+            scenario.onActivity {
+                Assert.assertEquals(MeetingApp.Zoom.pkg, Shadows.shadowOf(it).nextStartedActivity.getPackage())
+            }
+            settings()
+            tap("Disabled")
+            icon("Back").performClick()
+            icon("Switch to video calls").assertDoesNotExist()
+            icon("Switch to audio calls").assertDoesNotExist()
+        }
+    }
+
+    @Test fun telegramMatchesSyncedNumbersAndSkipsMismatches() {
+        val app = RuntimeEnvironment.getApplication()
+        Shadows.shadowOf(app).grantPermissions(Manifest.permission.READ_CONTACTS, Manifest.permission.CALL_PHONE)
+        ShadowContentResolver.registerProviderInternal(ContactsContract.AUTHORITY, Directory().apply { attachInfo(app, null) })
+        Assert.assertTrue(app.loadDirectory().lookup("4155550104")!!.shortcuts.isEmpty())
+        registerHandler(Service.Telegram, false, 154)
+        registerHandler(Service.Telegram, true, 174)
+        val directory = app.loadDirectory()
+        val person = directory.lookup("4155550104")!!
+        val intent = Service.Telegram.intent(person.number, person)
+        Assert.assertEquals(Intent.ACTION_VIEW, intent.action)
+        Assert.assertEquals("org.telegram.messenger", intent.getPackage())
+        Assert.assertEquals("vnd.android.cursor.item/vnd.org.telegram.messenger.android.call", intent.type)
+        Assert.assertEquals("154", intent.data?.lastPathSegment)
+        val mismatch = directory.lookup("4155550105")!!
+        Assert.assertTrue(mismatch.shortcuts.isEmpty() && mismatch.videoShortcuts.isEmpty())
+        Assert.assertFalse(directory.videoAvailable)
     }
 
     @Test fun missingVideoHandlersKeepSwitchHidden() {
@@ -152,11 +270,100 @@ class ScreenTest {
         }
     }
 
+    private fun ActivityScenario<MainActivity>.capture(name: String) {
+        ui.waitForIdle()
+        onActivity {
+            val view = it.window.decorView
+            val bmp = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+            view.draw(Canvas(bmp))
+            File("build/screens/$name.png").apply { parentFile!!.mkdirs() }.outputStream().use { out ->
+                bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+            }
+        }
+    }
+
+    @Test fun numberOverridesPersistAndApplyToEveryTab() {
+        registerHandler(Service.Signal, false, 50)
+        registerHandler(Service.WhatsApp, false, 70)
+        val app = RuntimeEnvironment.getApplication()
+        Shadows.shadowOf(app).grantPermissions(Manifest.permission.READ_CONTACTS, Manifest.permission.CALL_PHONE)
+        ShadowContentResolver.registerProviderInternal(ContactsContract.AUTHORITY, Directory().apply { attachInfo(app, null) })
+        fun tap(title: String) = ui.onNodeWithText(title).performClick()
+        fun back() = ui.onNodeWithContentDescription("Back").performClick()
+        fun openOverrides() {
+            ui.onNodeWithContentDescription("Settings").performClick()
+            tap("Call overrides")
+            ui.waitUntil(10000) { ui.onAllNodesWithText("Alex Morgan").fetchSemanticsNodes().isNotEmpty() }
+        }
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            openOverrides()
+            ui.onNode(hasSetTextAction()).performTextInput("Morgan")
+            tap("Alex Morgan")
+            tap("WhatsApp")
+            scenario.capture("override-choice")
+            ui.onNodeWithText("Save").performScrollTo().performClick()
+            ui.onNodeWithText("Saved overrides").assertExists()
+            back()
+            back()
+            scenario.recreate()
+            tap("Contacts")
+            ui.waitUntil(10000) { ui.onAllNodesWithText("Mobile  ·  WhatsApp").fetchSemanticsNodes().isNotEmpty() }
+            tap("Alex Morgan")
+            scenario.onActivity {
+                Assert.assertEquals(Service.WhatsApp.pkg, Shadows.shadowOf(it).nextStartedActivity.getPackage())
+            }
+            tap("Keypad")
+            "4155550100".forEach { tap(it.toString()) }
+            ui.onNodeWithText("Call via WhatsApp").assertExists()
+            openOverrides()
+            scenario.capture("overrides")
+            tap("Alex Morgan")
+            tap("Phone")
+            ui.onNodeWithText("Save").performScrollTo().performClick()
+            back()
+            back()
+            ui.onNodeWithText("Open phone").assertExists()
+            tap("Recents")
+            tap("Alex Morgan")
+            scenario.onActivity {
+                Assert.assertEquals(Intent.ACTION_DIAL, Shadows.shadowOf(it).nextStartedActivity.action)
+            }
+            openOverrides()
+            tap("Alex Morgan")
+            tap("Automatic")
+            ui.onNodeWithText("Remove override").performScrollTo().performClick()
+            ui.onNodeWithText("Saved overrides").assertDoesNotExist()
+            back()
+            back()
+            tap("Keypad")
+            ui.onNodeWithText("Call via Signal").assertExists()
+        }
+    }
+
+    @Test fun upgradeKeepsHistoryAndClearsOnlyRetiredOverrides() {
+        val app = RuntimeEnvironment.getApplication()
+        val calls = app.getSharedPreferences("calls", 0)
+        val rules = app.getSharedPreferences("call_overrides", 0)
+        calls.edit().putBoolean("phonePromptHandled", true).putBoolean("meetAudio", true)
+            .putString("recent", """[["4155550101","Meet",1000,true],["4155550102","Mobile",900,false]]""").apply()
+        rules.edit().putString("4155550101", "Meet").putString("4155550102", "Telegram").apply()
+        ActivityScenario.launch(MainActivity::class.java).use {
+            Assert.assertFalse(calls.contains("meetAudio"))
+            Assert.assertFalse(rules.contains("4155550101"))
+            Assert.assertEquals("Telegram", rules.getString("4155550102", null))
+            calls.save(calls.history())
+            Assert.assertEquals(listOf("Meet", "Phone"), calls.history().map { it.title })
+            Assert.assertTrue(calls.history().first().video)
+        }
+    }
+
     @Test fun screensAndPriority() {
         registerHandler(Service.Signal, false, 50)
         registerHandler(Service.WhatsApp, false, 70)
         registerHandler(Service.Signal, true, 90)
         registerHandler(Service.WhatsApp, true, 110)
+        registerHandler(Service.Telegram, true, 174)
+        registerHandler(Service.Telegram, false, 154)
         val app = RuntimeEnvironment.getApplication()
         Shadows.shadowOf(app).grantPermissions(Manifest.permission.READ_CONTACTS, Manifest.permission.CALL_PHONE)
         ShadowContentResolver.registerProviderInternal(ContactsContract.AUTHORITY, Directory().apply {
@@ -178,17 +385,6 @@ class ScreenTest {
         })
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity { Assert.assertNull(Shadows.shadowOf(it).lastRequestedPermission) }
-            fun capture(name: String) {
-                ui.waitForIdle()
-                scenario.onActivity {
-                    val view = it.window.decorView
-                    val bmp = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
-                    view.draw(Canvas(bmp))
-                    File("build/screens/$name.png").apply { parentFile!!.mkdirs() }.outputStream().use { out ->
-                        bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
-                    }
-                }
-            }
             fun tap(text: String) = ui.onNodeWithText(text).performClick()
             tap("Contacts")
             ui.waitUntil(10000) { ui.onAllNodesWithText("Alex Morgan").fetchSemanticsNodes().isNotEmpty() }
@@ -205,8 +401,15 @@ class ScreenTest {
             ui.onAllNodesWithText("Mobile  ·  Signal")[0].assertIsDisplayed()
             ui.onAllNodesWithText("Studio  ·  WhatsApp")[0].assertIsDisplayed()
             ui.onAllNodesWithText("Work  ·  Phone")[0].assertIsDisplayed()
-            capture("grid")
+            fun assertFeedback(effect: Int) {
+                scenario.onActivity { activity ->
+                    val compose = activity.window.decorView.allViews.first { it.javaClass.simpleName == "AndroidComposeView" }
+                    Assert.assertEquals(effect, Shadows.shadowOf(compose).lastHapticFeedbackPerformed())
+                }
+            }
+            scenario.capture("grid")
             ui.onNodeWithText("Ari Chen").performTouchInput { longClick() }
+            assertFeedback(HapticFeedbackConstants.LONG_PRESS)
             scenario.onActivity {
                 val edit = Shadows.shadowOf(it).nextStartedActivity
                 Assert.assertEquals(Intent.ACTION_EDIT, edit.action)
@@ -222,9 +425,14 @@ class ScreenTest {
             }
             handle.assertIsDisplayed().performTouchInput {
                 down(center)
-                moveBy(Offset(0f, 460f))
+                moveBy(Offset(0f, 1f))
             }
-            capture("alphabet")
+            assertFeedback(HapticFeedbackConstants.LONG_PRESS)
+            handle.performTouchInput {
+                moveBy(Offset(0f, 459f))
+            }
+            assertFeedback(HapticFeedbackConstants.SEGMENT_TICK)
+            scenario.capture("alphabet")
             handle.performTouchInput {
                 moveBy(Offset(0f, 1200f))
                 up()
@@ -261,11 +469,12 @@ class ScreenTest {
             val left = ui.onNodeWithText("Alex Morgan").fetchSemanticsNode().boundsInRoot
             val right = ui.onNodeWithText("Cameron Lee").fetchSemanticsNode().boundsInRoot
             Assert.assertTrue(left.bottom <= right.top)
-            capture("contacts")
+            scenario.capture("contacts")
             ui.onNodeWithContentDescription("Settings").performClick()
             ui.onNodeWithText(option).assertIsOff().performClick().assertIsOn()
             ui.onNodeWithContentDescription("Back").performClick()
             ui.onNodeWithText("Cameron Lee").performTouchInput { longClick() }
+            assertFeedback(HapticFeedbackConstants.LONG_PRESS)
             scenario.onActivity {
                 val edit = Shadows.shadowOf(it).nextStartedActivity
                 Assert.assertEquals(Intent.ACTION_EDIT, edit.action)
@@ -277,21 +486,28 @@ class ScreenTest {
             ui.onNodeWithText("Enter a number").assertExists()
             "4155550100".forEach { tap(it.toString()) }
             ui.onNodeWithText("Call via Signal").assertExists()
-            capture("keypad")
+            scenario.capture("keypad")
             ui.onNodeWithContentDescription("Switch to video calls").assertDoesNotExist()
             tap("Contacts")
             ui.onNodeWithContentDescription("Switch to video calls").assertWidthIsAtLeast(64.dp).assertHeightIsAtLeast(64.dp).performClick()
             tap("Keypad")
             ui.onNodeWithContentDescription("Switch to audio calls").assertDoesNotExist()
             ui.onNodeWithText("Video via Signal").assertExists()
-            capture("video-keypad")
+            scenario.capture("video-keypad")
             tap("Contacts")
             ui.waitUntil(10000) { ui.onAllNodesWithText("A", useUnmergedTree = true).fetchSemanticsNodes().size == 1 }
             ui.onAllNodesWithText("Home  ·  WhatsApp")[0].assertIsDisplayed()
+            scenario.capture("video")
             ui.onAllNodesWithText("Work  ·  No video")[0].assertIsDisplayed()
-            capture("video")
             tap("Ari Chen")
             scenario.onActivity { Assert.assertNull(Shadows.shadowOf(it).nextStartedActivity) }
+            tap("Eli Rivera")
+            scenario.onActivity {
+                val action = Shadows.shadowOf(it).nextStartedActivity
+                Assert.assertEquals("org.telegram.messenger", action.getPackage())
+                Assert.assertEquals("vnd.android.cursor.item/vnd.org.telegram.messenger.android.call.video", action.type)
+                Assert.assertEquals("174", action.data?.lastPathSegment)
+            }
             tap("Alex Morgan")
             scenario.onActivity {
                 val action = Shadows.shadowOf(it).nextStartedActivity
@@ -309,12 +525,12 @@ class ScreenTest {
             tap("Keypad")
             ui.onNodeWithContentDescription("Settings").performClick()
             tap("Dark")
-            capture("settings")
+            scenario.capture("settings")
             ui.onNodeWithText(option).assertIsOn().performClick().assertIsOff()
             tap("Signal")
             ui.onNodeWithContentDescription("Back").performClick()
             ui.onNodeWithText("Call via WhatsApp").assertExists()
-            capture("dark")
+            scenario.capture("dark")
             tap("Recents")
             ui.onAllNodesWithText("Alex Morgan")[0].performClick()
             assertHandoff(Service.WhatsApp, "Recents")
@@ -324,10 +540,13 @@ class ScreenTest {
             ui.onNodeWithContentDescription("Back").performClick()
             ui.onNodeWithText("Open phone").assertExists()
             tap("Recents")
-            ui.waitUntil(10000) { ui.onAllNodesWithText("A", useUnmergedTree = true).fetchSemanticsNodes().size == 1 }
-            capture("recents")
-            tap("Ari Chen")
+            ui.waitUntil(10000) { ui.onAllNodesWithText("Ari Chen").fetchSemanticsNodes().isNotEmpty() }
+            scenario.capture("recents")
+            ui.onAllNodesWithText("Ari Chen")[0].performClick()
             assertHandoff(Service.Mobile, "Recents")
+            tap("Contacts")
+            tap("Eli Rivera")
+            assertHandoff(Service.Telegram, "Contacts")
         }
     }
 }

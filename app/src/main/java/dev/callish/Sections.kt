@@ -3,6 +3,8 @@ package dev.callish
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.widget.Toast
+import android.view.HapticFeedbackConstants
+import androidx.compose.ui.platform.LocalView
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.text.format.DateUtils
@@ -42,7 +44,7 @@ private fun Empty(title: String, detail: String, action: (@Composable () -> Unit
 }
 
 @Composable
-private fun thumbnail(uri: Uri?): ImageBitmap? {
+internal fun thumbnail(uri: Uri?): ImageBitmap? {
     if (uri == null) return null
     val resolver = LocalContext.current.contentResolver
     // Reset immediately when a lazy list row is reused for a different person.
@@ -62,7 +64,7 @@ private fun thumbnail(uri: Uri?): ImageBitmap? {
 }
 
 @Composable
-private fun Avatar(name: String?, photo: ImageBitmap?) {
+internal fun Avatar(name: String?, photo: ImageBitmap?) {
     val colors = listOf(palette.primaryContainer to palette.onPrimaryContainer,
         palette.secondaryContainer to palette.onSecondaryContainer, palette.tertiaryContainer to palette.onTertiaryContainer)
     val (bg, fg) = colors[(name?.firstOrNull()?.code ?: 0) % 3]
@@ -81,9 +83,11 @@ private fun Entry(person: Person?, number: String, detail: String, call: (String
     val name = person?.name
     val photo = thumbnail(person?.thumbnail)
     val context = LocalContext.current
+    val view = LocalView.current
     val edit: (() -> Unit)? = person?.contactUri?.let { uri ->
         {
             try {
+                view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                 context.startActivity(Intent(Intent.ACTION_EDIT, uri))
             } catch (_: ActivityNotFoundException) {
                 Toast.makeText(context, "No contact editor installed", Toast.LENGTH_SHORT).show()
@@ -93,8 +97,10 @@ private fun Entry(person: Person?, number: String, detail: String, call: (String
         }
     }
     val caption = listOfNotNull(person?.label, route).joinToString("  ·  ")
-    val action = Modifier.combinedClickable(onClickLabel = if (video) "Video call" else "Call", onClick = { call(number) },
-        onLongClickLabel = "Edit contact and number labels", onLongClick = edit)
+    val action = Modifier.combinedClickable(onClickLabel = if (route == CREATE_MEETING) CREATE_MEETING else if (video) "Video call" else "Call", onClick = { call(number) },
+        onLongClickLabel = "Edit contact and number labels", onLongClick = edit,
+        // Feedback runs before the handoff, so Compose should not repeat it afterward.
+        hapticFeedbackEnabled = false)
     if (tile) {
         Column(modifier.clip(RoundedCornerShape(24.dp)).background(palette.surfaceContainer)
             .then(action).padding(horizontal = 8.dp, vertical = 14.dp),
@@ -122,18 +128,18 @@ private fun Entry(person: Person?, number: String, detail: String, call: (String
             Text(if (route == null) listOfNotNull(person?.label, detail).joinToString("  ·  ") else detail,
                 style = MaterialTheme.typography.bodyMedium, color = palette.onSurfaceVariant)
         }
-        Icon(painterResource(if (video) R.drawable.video else R.drawable.call), null,
+        Icon(painterResource(if (route == CREATE_MEETING) R.drawable.link else if (video) R.drawable.video else R.drawable.call), null,
             tint = if (route == "No video") palette.outline else palette.primary)
     }
 }
 
 @Composable
 fun Contacts(people: List<Person>, grid: Boolean, access: Boolean, loading: Boolean,
-             video: Boolean, canSwitch: Boolean, routeFor: (String) -> String,
+             video: Boolean, buttonSpace: Dp, routeFor: (String) -> String,
              grant: () -> Unit, call: (String) -> Unit) {
     var query by remember { mutableStateOf("") }
     when {
-        !access -> Empty("Connect contacts", "Find people and their Signal or WhatsApp calling shortcuts. Your contacts stay on this device.") {
+        !access -> Empty("Connect contacts", "Find people and their Signal, WhatsApp or Telegram calling shortcuts. Your contacts stay on this device.") {
             Button(grant) { Text("Allow access") }
         }
         loading -> LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -151,7 +157,7 @@ fun Contacts(people: List<Person>, grid: Boolean, access: Boolean, loading: Bool
             val state = rememberLazyListState()
             LaunchedEffect(query) { state.scrollToItem(0) }
             Box(Modifier.fillMaxSize()) {
-                LazyColumn(state = state, contentPadding = PaddingValues(end = 12.dp, bottom = if (canSwitch) 96.dp else 0.dp)) {
+                LazyColumn(state = state, contentPadding = PaddingValues(end = 12.dp, bottom = buttonSpace)) {
                     if (favorites.isNotEmpty()) {
                         item { Label("Favorites") }
                         if (grid) {
@@ -176,7 +182,7 @@ fun Contacts(people: List<Person>, grid: Boolean, access: Boolean, loading: Bool
                     }
                     items(others) { Entry(it, it.number, formatted(it.number), call, route = routeFor(it.number), video = video) }
                 }
-                Box(Modifier.fillMaxSize().padding(bottom = if (canSwitch) 96.dp else 0.dp)) {
+                Box(Modifier.fillMaxSize().padding(bottom = buttonSpace)) {
                     AlphabetScroll(state, stops)
                 }
             }
@@ -185,36 +191,37 @@ fun Contacts(people: List<Person>, grid: Boolean, access: Boolean, loading: Bool
 }
 
 @Composable
-fun Recents(history: List<Recent>, directory: Directory, video: Boolean, canSwitch: Boolean, call: (String) -> Unit) {
+fun Recents(history: List<Recent>, directory: Directory, video: Boolean, buttonSpace: Dp, call: (String) -> Unit) {
     if (history.isEmpty()) Empty("No recent calls", "Calls you start with Callish will appear here.")
-    else LazyColumn(contentPadding = PaddingValues(bottom = if (canSwitch) 96.dp else 0.dp)) {
+    else LazyColumn(contentPadding = PaddingValues(bottom = buttonSpace)) {
         item { Label("Started with Callish") }
         items(history) { recent ->
             val person = directory.lookup(recent.number)
             val time = DateUtils.getRelativeTimeSpanString(recent.time, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS)
-            val route = recent.service.title + if (recent.video) " video" else ""
+            val route = recent.title + if (recent.video) " video" else ""
             Entry(person, recent.number, "$route  ·  $time", call, video = video)
         }
     }
 }
 
 @Composable
-private fun Label(text: String) {
+internal fun Label(text: String) {
     Text(text, Modifier.padding(start = 16.dp, top = 18.dp, bottom = 10.dp),
         color = palette.primary, fontWeight = FontWeight.SemiBold)
 }
 
 @Composable
-private fun Group(content: @Composable ColumnScope.() -> Unit) {
+internal fun Group(content: @Composable ColumnScope.() -> Unit) {
     Surface(shape = RoundedCornerShape(26.dp), color = palette.surfaceContainer) {
         Column(Modifier.fillMaxWidth(), content = content)
     }
 }
 
 @Composable
-fun Settings(theme: Int, changeTheme: (Int) -> Unit, grid: Boolean, changeGrid: (Boolean) -> Unit,
-             signal: Boolean, whatsapp: Boolean,
-             toggle: (Service, Boolean) -> Unit, clear: () -> Unit, github: () -> Unit) {
+fun Settings(overrideCount: Int, openOverrides: () -> Unit,
+             theme: Int, changeTheme: (Int) -> Unit, grid: Boolean, changeGrid: (Boolean) -> Unit,
+             signal: Boolean, whatsapp: Boolean, telegram: Boolean,
+             toggle: (Service, Boolean) -> Unit, clear: () -> Unit, github: () -> Unit, meetings: @Composable () -> Unit) {
     var confirm by remember { mutableStateOf(false) }
     Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
         Label("Appearance")
@@ -236,17 +243,25 @@ fun Settings(theme: Int, changeTheme: (Int) -> Unit, grid: Boolean, changeGrid: 
         }
         Label("Automatic calling")
         Group {
-            listOf(Service.Signal to signal, Service.WhatsApp to whatsapp).forEach { (service, on) ->
+            listOf(Service.Signal to signal, Service.WhatsApp to whatsapp, Service.Telegram to telegram).forEach { (service, on) ->
                 Row(Modifier.fillMaxWidth().clickable { toggle(service, !on) }.padding(18.dp, 8.dp),
                     verticalAlignment = Alignment.CenterVertically) {
-                    Text(service.name, Modifier.weight(1f), fontSize = 18.sp)
+                    Text(service.title, Modifier.weight(1f), fontSize = 18.sp)
                     Switch(on, { toggle(service, it) })
                 }
             }
             HorizontalDivider(Modifier.padding(horizontal = 18.dp))
-            Text("Callish tries Signal first, then WhatsApp, using shortcuts in your contacts. Audio calls can fall back to your phone dialer.",
-                Modifier.padding(18.dp), style = MaterialTheme.typography.bodyMedium, color = palette.onSurfaceVariant)
+            Row(Modifier.fillMaxWidth().clickable(onClick = openOverrides).padding(18.dp, 14.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Call overrides", fontSize = 18.sp)
+                    Text(if (overrideCount == 0) "Choose an app for a number" else "$overrideCount saved",
+                        style = MaterialTheme.typography.bodyMedium, color = palette.onSurfaceVariant)
+                }
+                Icon(painterResource(R.drawable.chevron), null, tint = palette.primary)
+            }
         }
+        meetings()
         Label("Privacy")
         Group { Action("Clear recents", R.drawable.delete_outline) { confirm = true } }
         Label("About Callish")

@@ -31,6 +31,31 @@ class RoutingTest {
         assertEquals(emptyList<Service>(), routes(null, true, true, true))
     }
 
+    @Test fun manualChoiceNeverLeaksToAnotherService() {
+        val p = both.copy(videoShortcuts = mapOf(Signal to 90L, WhatsApp to 110L))
+        for (choice in listOf(Signal, WhatsApp, Mobile)) {
+            assertEquals(listOf(choice), routes(p, true, true, preferred = choice))
+        }
+        assertEquals(listOf(WhatsApp), routes(p, true, true, true, WhatsApp))
+        assertEquals(emptyList<Service>(), routes(p, true, true, true, Mobile))
+        assertEquals(emptyList<Service>(), routes(p, false, true, preferred = Signal))
+        assertEquals(emptyList<Service>(), routes(null, true, true, preferred = WhatsApp))
+    }
+
+    @Test fun telegramAfterWhatsAppBeforePhone() {
+        val all = both.copy(shortcuts = both.shortcuts + (Telegram to 3L),
+            videoShortcuts = mapOf(Telegram to 3L, WhatsApp to 2L, Signal to 1L))
+        assertEquals(listOf(Signal, WhatsApp, Telegram, Mobile), routes(all, true, true))
+        assertEquals(listOf(Signal, WhatsApp, Telegram), routes(all, true, true, true))
+        assertEquals(listOf(Telegram), routes(all, false, false, true))
+        assertEquals(emptyList<Service>(), routes(all, false, false, true, telegram = false))
+        assertEquals(listOf(Mobile), routes(all, false, false, telegram = false))
+        for (video in listOf(true, false)) {
+            assertEquals(listOf(Telegram), routes(all, true, true, video, Telegram))
+            assertEquals(emptyList<Service>(), routes(all, true, true, video, Telegram, telegram = false))
+        }
+    }
+
     @Test fun unavailableShortcuts() {
         assertEquals(listOf(Mobile), routes(null, true, true))
         assertEquals(listOf(WhatsApp, Mobile),

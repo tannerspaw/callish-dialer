@@ -37,7 +37,9 @@ Callish remembers your selection.
 
 Scroll the list to reveal a slim handle at the
 right edge. Drag it to jump by letter or return to Favorites with ★.
-The handle disappears after two seconds of inactivity. [See a letter jump](docs/screenshots/alphabet.png).
+The handle disappears after two seconds of inactivity. On supported phones,
+dragging to a new letter gives a light tick and holding a contact to edit
+gives a long-press pulse. Both follow Android’s touch feedback settings. [See a letter jump](docs/screenshots/alphabet.png).
 
 Tap a contact or recent entry to open the first
 available calling app immediately, using current preferences. This keeps
@@ -46,22 +48,67 @@ your tab and any unfinished keypad number intact. For manual dialing, hold
 
 Contacts and Favorites show the next calling app beside each number label.
 Callish checks for matching contact shortcuts and an accessible Android
-activity. It tries Signal first and WhatsApp second, respecting Settings.
+activity. Automatic calling skips disabled and unavailable apps in this order.
 
-Audio is the default. The [floating camera button](docs/screenshots/video.png) appears only when both
-apps expose usable video shortcuts for saved numbers and at least one service
-is enabled. In Contacts or Recents, tap the camera to switch to video and the
+| Mode | First | Second | Third | Last |
+| --- | --- | --- | --- | --- |
+| Audio | Signal | WhatsApp | Telegram | Phone |
+| Video | Signal | WhatsApp | Telegram | — |
+
+Telegram requires a synced Telegram contact with a matching phone number.
+A shortcut can be stale. Only the receiving app
+can confirm that the other person is still reachable.
+
+Audio is the default. The [floating camera button](docs/screenshots/video.png) appears when both
+Signal and WhatsApp expose usable video shortcuts for saved numbers and at least one service
+is enabled, or when you select a meeting service. In Contacts or Recents, tap the camera to switch to video and the
 handset to return to audio. Keypad follows that choice. A number marked **No video** cannot start a
 video call. Callish never substitutes audio for video. The receiving app
 handles its own camera and microphone permissions.
+
+### Video meetings
+
+| Disabled by default | Meeting settings | Contacts in video mode |
+| --- | --- | --- |
+| ![Meeting service disabled](docs/screenshots/meeting-picker.png) | ![Meeting preferences](docs/screenshots/meeting-settings.png) | ![Create meeting beside numbers without direct video](docs/screenshots/meetings.png) |
+
+Open **Settings → Video meetings → Meeting service**. The default is **Disabled**.
+Choose Google Meet, Zoom or Jitsi Meet to enable video mode even without direct
+video shortcuts. Tap the camera on Contacts or Recents, then the link button
+above the handset. Both buttons stay off the keypad.
+
+Direct calls keep their usual priority. When a number has no direct video route,
+tapping **Create meeting** on Contacts opens your chosen provider. Turn off
+**Offer meetings when direct video is unavailable** to keep just the link button.
+
+Callish asks Google Meet to open its new-meeting page when supported. Otherwise
+it opens the selected app’s main screen, including for Zoom and Jitsi Meet.
+Finish creating the meeting and choose recipients using the provider’s sharing
+options. Callish sends no contact details, stores no meeting links or credentials,
+and adds no meeting entries to Recents.
+
+### Call overrides
+
+[View saved choices](docs/screenshots/overrides.png) · [Choose a service](docs/screenshots/override-choice.png)
+
+A synced shortcut can remain after someone stops using an app. Open
+**Settings → Call overrides**, search by name or number, select the
+specific number and choose **Signal**, **WhatsApp**, **Telegram** or **Phone**.
+Tap **Save**. The rule applies to Contacts, Keypad and redials from Recents.
+
+For the modes it covers, an override uses only the selected service. If it becomes unavailable,
+Callish will not try another app. Phone supports audio only. Global service
+switches and permissions still apply. Select **Automatic** and tap
+**Remove override** to restore normal routing. Saved choices stay on this
+device and do not modify Android contacts.
 
 ### Audio calls
 
 Android must have a matching voice action in its contacts database. Installing
 a service alone does not guarantee that a contact exposes this action.
-Callish requests Phone permission on first launch for Signal calls.
-If you decline, Callish skips Signal until you grant Phone access in Android
-settings under Apps → Callish → Permissions. Without contacts access, or if neither shortcut opens,
+Callish requests Phone permission on first launch for Signal and Telegram calls.
+If you decline, Callish skips Signal and Telegram until you grant Phone access in Android
+settings under Apps → Callish → Permissions. Without contacts access, or if no automatic audio shortcut opens,
 Callish opens the system phone app with the number filled in. Confirm the
 cellular call there. Use your system phone app directly for emergency calls.
 

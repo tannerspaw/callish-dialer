@@ -25,13 +25,14 @@ import kotlinx.coroutines.*
 
 class MainActivity : ComponentActivity() {
     private var revision by mutableIntStateOf(0)
+    private val overridePrefs by lazy { getSharedPreferences("call_overrides", MODE_PRIVATE) }
     private val prefs by lazy { getSharedPreferences("calls", MODE_PRIVATE) }
     private fun allowed(permission: String) = checkSelfPermission(permission) == PERMISSION_GRANTED
     private fun message(text: String) = Toast.makeText(this, text, Toast.LENGTH_LONG).show()
 
     private val requestPhone = registerForActivityResult(RequestPermission()) { granted ->
         revision++
-        if (!granted) message("Signal calls need Phone access. You can allow it later in Android settings.")
+        if (!granted) message("Signal and Telegram calls need Phone access. You can allow it later in Android settings.")
     }
 
     override fun onResume() {
@@ -41,6 +42,16 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Retire 1.0.8 preferences without touching other overrides or call history.
+        val retired = overridePrefs.all.filterValues { it == "Meet" }.keys
+        if (retired.isNotEmpty()) {
+            val edit = overridePrefs.edit()
+            retired.forEach { edit.remove(it) }
+            edit.apply()
+        }
+        if (prefs.contains("Meet") || prefs.contains("meetAudio")) {
+            prefs.edit().remove("Meet").remove("meetAudio").apply()
+        }
         enableEdgeToEdge()
         setContent { App() }
         if (!prefs.getBoolean("phonePromptHandled", false)) {
@@ -87,10 +98,35 @@ class MainActivity : ComponentActivity() {
             prefs.edit().putInt("lastTab", index).apply()
         }
         var settings by rememberSaveable { mutableStateOf(false) }
+        var showOverrides by rememberSaveable { mutableStateOf(false) }
+        var editing by rememberSaveable { mutableStateOf<String?>(null) }
+        var overrides by remember {
+            mutableStateOf(overridePrefs.all.mapNotNull { (key, value) ->
+                Service.values().firstOrNull { it.name == value }?.let { key to it }
+            }.toMap())
+        }
+        fun closeSettingsPage() {
+            when {
+                editing != null -> editing = null
+                showOverrides -> showOverrides = false
+                else -> settings = false
+            }
+        }
         var number by rememberSaveable { mutableStateOf("") }
         var grid by remember { mutableStateOf(prefs.getBoolean("favoritesGrid", true)) }
         var signal by remember { mutableStateOf(prefs.getBoolean("Signal", true)) }
+        var telegram by remember { mutableStateOf(prefs.getBoolean("Telegram", true)) }
         var whatsapp by remember { mutableStateOf(prefs.getBoolean("WhatsApp", true)) }
+        val installed = remember(revision) { MeetingApp.entries.filter { it.entryPoint(this) != null } }
+        var meetingPackage by remember { mutableStateOf(prefs.getString("meetingPackage", null)) }
+        val meeting = installed.firstOrNull { it.pkg == meetingPackage }
+        var offerMeetings by remember { mutableStateOf(prefs.getBoolean("offerMeetings", true)) }
+        fun createMeeting() {
+            if (meeting == null || !openMeeting(meeting)) {
+                message("Meeting app unavailable. Check Settings → Meeting service.")
+                revision++
+            }
+        }
         var recents by remember { mutableStateOf(prefs.history()) }
         var directory by remember { mutableStateOf(Directory()) }
         var wantsVideo by rememberSaveable { mutableStateOf(false) }
@@ -102,7 +138,7 @@ class MainActivity : ComponentActivity() {
             directory = if (access) withContext(Dispatchers.IO) {
                 try { loadDirectory() } catch (_: SecurityException) { Directory() }
             } else Directory()
-            if (!directory.videoAvailable) wantsVideo = false
+            if (!directory.videoAvailable && meeting == null) wantsVideo = false
             loading = false
         }
         val grant = rememberLauncherForActivityResult(RequestPermission()) {
@@ -110,17 +146,49 @@ class MainActivity : ComponentActivity() {
             if (!it) message("Contacts access is optional. You can enable it in Android settings.")
         }
         val signalEnabled = signal && allowed(CALL_PHONE)
-        val canSwitch = directory.videoAvailable && (signalEnabled || whatsapp)
+        val telegramEnabled = telegram && allowed(CALL_PHONE)
+        val canSwitch = meeting != null || directory.videoAvailable && (signalEnabled || whatsapp || directory.people.any {
+            telegramEnabled && Service.Telegram in it.videoShortcuts
+        })
         val video = wantsVideo && canSwitch
+        val showMeeting = video && meeting != null
+        val offerMeeting = showMeeting && offerMeetings
+        val buttonSpace = when {
+            showMeeting -> 156.dp
+            canSwitch -> 96.dp
+            else -> 0.dp
+        }
         val person = remember(directory, number) { directory.lookup(number) }
-        fun choicesFor(target: Person?) = routes(target, signalEnabled, whatsapp, video)
-        val selected = choicesFor(person).firstOrNull()
+        fun preferred(dialed: String, target: Person?): Service? {
+            if (overrides.isEmpty()) return null
+            val key = target?.numberKey ?: android.telephony.PhoneNumberUtils.formatNumberToE164(
+                dialed, java.util.Locale.getDefault().country)
+            return overrides[key] ?: overrides[dialed]
+        }
+        fun choicesFor(dialed: String, target: Person?) =
+            routes(target, signalEnabled, whatsapp, video, preferred(dialed, target), telegram = telegramEnabled)
+        fun routeLabel(dialed: String): String {
+            val target = directory.lookup(dialed)
+            return choicesFor(dialed, target).firstOrNull()?.title
+                ?: when {
+                    offerMeeting -> CREATE_MEETING
+                    video -> "No video"
+                    else -> "${preferred(dialed, target)?.title} unavailable"
+                }
+        }
+        val selected = choicesFor(number, person).firstOrNull()
         val switchMode: (() -> Unit)? = if (canSwitch) ({ wantsVideo = !video }) else null
         fun launchCall(dialed: String) {
             val target = directory.lookup(dialed)
-            for (service in choicesFor(target)) {
+            val choices = choicesFor(dialed, target)
+            if (tab == 0 && offerMeeting && choices.isEmpty()) {
+                createMeeting()
+                return
+            }
+            for (service in choices) {
                 try {
-                    startActivity(service.intent(dialed, target, video))
+                    val intent = service.intent(dialed, target, video)
+                    startActivity(intent)
                 } catch (_: ActivityNotFoundException) {
                     continue
                 } catch (_: SecurityException) {
@@ -130,18 +198,23 @@ class MainActivity : ComponentActivity() {
                 prefs.save(recents)
                 return
             }
-            message(if (video) "Video unavailable for this number. Switch to audio to call." else "No calling app available")
+            val forced = preferred(dialed, target)
+            message(when {
+                video -> "Video unavailable for this number. Switch to audio or change Call overrides."
+                forced != null -> "${forced.title} unavailable. Check Settings → Call overrides."
+                else -> "No calling app available"
+            })
         }
-        BackHandler(settings) { settings = false }
+        BackHandler(settings) { closeSettingsPage() }
         val titles = listOf("Contacts", "Recents", "Keypad")
         val icons = listOf(R.drawable.people, R.drawable.history, R.drawable.dialpad)
         Surface(Modifier.fillMaxSize()) {
             Column(Modifier.safeDrawingPadding().imePadding(), horizontalAlignment = Alignment.CenterHorizontally) {
                 Row(Modifier.fillMaxWidth().padding(16.dp, 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (settings) IconButton({ settings = false }) {
+                    if (settings) IconButton({ closeSettingsPage() }) {
                         Icon(painterResource(R.drawable.arrow_back), "Back")
                     } else Image(painterResource(R.drawable.cat), null, Modifier.size(48.dp).requiredSize(76.dp))
-                    Text(if (settings) "Settings" else if (tab == 2) "Callish" else titles[tab],
+                    Text(if (showOverrides) "Call overrides" else if (settings) "Settings" else if (tab == 2) "Callish" else titles[tab],
                         Modifier.weight(1f).padding(start = 8.dp), fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
                     if (!settings && video) Text("Video", Modifier.padding(end = 8.dp),
                         color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
@@ -151,29 +224,59 @@ class MainActivity : ComponentActivity() {
                 }
                 Box(Modifier.weight(1f).widthIn(max = 560.dp).fillMaxWidth()) {
                     when {
-                        settings -> Settings(theme, changeTheme, grid, { enabled ->
+                        showOverrides -> CallOverrides(directory, overrides, editing, access, loading,
+                            signalEnabled, whatsapp, telegramEnabled, { grant.launch(READ_CONTACTS) }, { editing = it }) { key, choice ->
+                            overridePrefs.edit().putString(key, choice?.name).apply()
+                            overrides = if (choice == null) overrides - key else overrides + (key to choice)
+                            closeSettingsPage()
+                        }
+                        settings -> Settings(overrides.size, { showOverrides = true }, theme, changeTheme, grid, { enabled ->
                             grid = enabled
                             prefs.edit().putBoolean("favoritesGrid", enabled).apply()
-                        }, signal, whatsapp, { service, value ->
-                            if (service == Service.Signal) signal = value else whatsapp = value
+                        }, signal, whatsapp, telegram, { service, value ->
+                            when (service) {
+                                Service.Signal -> signal = value
+                                Service.WhatsApp -> whatsapp = value
+                                Service.Telegram -> telegram = value
+                                Service.Mobile -> Unit
+                            }
                             prefs.edit().putBoolean(service.name, value).apply()
                         }, { recents = emptyList(); prefs.save(recents) }, {
                             try {
                                 startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/tannerspaw")))
                             } catch (_: ActivityNotFoundException) { message("No browser installed") }
-                        })
-                        tab == 0 -> Contacts(directory.people, grid, access, loading, video, canSwitch,
-                            { choicesFor(directory.lookup(it)).firstOrNull()?.title ?: "No video" },
+                        }) {
+                            MeetingSettings(installed, meeting, { app ->
+                                meetingPackage = app?.pkg
+                                prefs.edit().putString("meetingPackage", meetingPackage).apply()
+                                if (app == null && !directory.videoAvailable) wantsVideo = false
+                            }, offerMeetings) { enabled ->
+                                offerMeetings = enabled
+                                prefs.edit().putBoolean("offerMeetings", enabled).apply()
+                            }
+                        }
+                        tab == 0 -> Contacts(directory.people, grid, access, loading, video, buttonSpace,
+                            ::routeLabel,
                             { grant.launch(READ_CONTACTS) }, ::launchCall)
                         tab == 1 && loading -> LinearProgressIndicator(Modifier.fillMaxWidth())
-                        tab == 1 -> Recents(recents, directory, video, canSwitch, ::launchCall)
+                        tab == 1 -> Recents(recents, directory, video, buttonSpace, ::launchCall)
                         else -> Keypad(number, person?.name, selected, loading, access, video,
                             { grant.launch(READ_CONTACTS) }, { number = it }) {
                             launchCall(number)
                         }
                     }
                     if (!settings && tab != 2 && switchMode != null) {
-                        ModeButton(video, switchMode, Modifier.align(Alignment.BottomEnd).padding(16.dp))
+                        Column(Modifier.align(Alignment.BottomEnd).padding(16.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally) {
+                            androidx.compose.animation.AnimatedVisibility(visible = showMeeting) {
+                                FloatingActionButton(onClick = ::createMeeting,
+                                    modifier = Modifier.padding(bottom = 12.dp).size(48.dp),
+                                    containerColor = MaterialTheme.colorScheme.secondaryContainer) {
+                                    Icon(painterResource(R.drawable.link), "Create meeting in ${meeting?.title.orEmpty()}")
+                                }
+                            }
+                            ModeButton(video, switchMode)
+                        }
                     }
                 }
                 if (!settings) NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer,

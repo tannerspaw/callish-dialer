@@ -5,6 +5,10 @@
     <queries>
         <package android:name="org.thoughtcrime.securesms"/>
         <package android:name="com.whatsapp"/>
+        <package android:name="org.telegram.messenger"/>
+        <package android:name="com.google.android.apps.tachyon"/>
+        <package android:name="us.zoom.videomeetings"/>
+        <package android:name="org.jitsi.meet"/>
     </queries>
     <application android:label="Callish" android:icon="@mipmap/launcher"
         android:allowBackup="false" android:theme="@android:style/Theme.Material.Light.NoActionBar">
