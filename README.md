@@ -74,8 +74,7 @@ Direct calls work without choosing a meeting service.
 
 Callish matches phone shortcuts to saved numbers. Email-only shortcuts do not
 qualify. To check a specific number, open **Settings → Call overrides** and
-look under **Google Meet**. For totals, tap **Check Google Meet dialing** in
-Settings. The check runs locally and places no calls.
+look under **Google Meet**.
 
 ### Video meetings
 

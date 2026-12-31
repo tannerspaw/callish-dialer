@@ -39,11 +39,6 @@ class ScreenTest {
         override fun update(uri: Uri, values: ContentValues?, selection: String?, args: Array<out String>?) = 0
         override fun query(uri: Uri, projection: Array<out String>?, selection: String?,
                            args: Array<out String>?, order: String?) = MatrixCursor(projection!!).apply {
-            if (projection.size == 2 && projection[0] == ContactsContract.Data.MIMETYPE) {
-                addRow(arrayOf<Any?>(Phone.CONTENT_ITEM_TYPE, 1L))
-                addRow(arrayOf<Any?>("vnd.android.cursor.item/meet.video", 2L))
-                return@apply
-            }
             if (uri == ContactsContract.RawContacts.CONTENT_URI) {
                 addRow(arrayOf<Any?>(804L, "14155550104"))
                 addRow(arrayOf<Any?>(805L, "14155550999"))
@@ -170,24 +165,6 @@ class ScreenTest {
                 applicationInfo = ApplicationInfo().apply { packageName = pkg; enabled = true }
             }
         })
-    }
-
-    @Test fun checksMeetWithoutLaunching() {
-        val app = RuntimeEnvironment.getApplication()
-        val pkg = MeetingApp.Google.pkg
-        Shadows.shadowOf(app.packageManager).installPackage(android.content.pm.PackageInfo().apply {
-            packageName = pkg
-            versionName = "test"
-            applicationInfo = ApplicationInfo().apply { packageName = pkg }
-        })
-        ShadowContentResolver.registerProviderInternal(ContactsContract.AUTHORITY, Directory().apply { attachInfo(app, null) })
-        registerActivity(Intent(Intent.ACTION_VIEW).setPackage(pkg).setDataAndType(
-            ContentUris.withAppendedId(ContactsContract.Data.CONTENT_URI, 2L),
-            "vnd.android.cursor.item/meet.video"), pkg)
-        val report = app.meetReport()
-        Assert.assertTrue(report, report.contains("meet.video — Accessible"))
-        Assert.assertFalse(report.contains("12025550100"))
-        Assert.assertNull(Shadows.shadowOf(app).nextStartedActivity)
     }
 
     @Test fun meetAlternativeFieldsAndReasons() {

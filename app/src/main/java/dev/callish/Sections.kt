@@ -274,7 +274,6 @@ fun Settings(overrideCount: Int, openOverrides: () -> Unit,
             }
         }
         meetings()
-        MeetCheck()
         Label("Privacy")
         Group { Action("Clear recents", R.drawable.delete_outline) { confirm = true } }
         Label("About Callish")
