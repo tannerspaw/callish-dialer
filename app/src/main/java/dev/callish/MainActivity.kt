@@ -42,6 +42,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Preserve both modes for users who disabled Meet before the switches split.
+        if (!prefs.contains("GoogleMeetAudio")) {
+            prefs.edit().putBoolean("GoogleMeetAudio", prefs.getBoolean(Service.GoogleMeet.name, true)).apply()
+        }
         // Retire 1.0.8 preferences without touching other overrides or call history.
         val retired = overridePrefs.all.filterValues { it == "Meet" }.keys
         if (retired.isNotEmpty()) {
@@ -115,6 +119,8 @@ class MainActivity : ComponentActivity() {
         var number by rememberSaveable { mutableStateOf("") }
         var grid by remember { mutableStateOf(prefs.getBoolean("favoritesGrid", true)) }
         var signal by remember { mutableStateOf(prefs.getBoolean("Signal", true)) }
+        var meetAudio by remember { mutableStateOf(prefs.getBoolean("GoogleMeetAudio", true)) }
+        var meetVideo by remember { mutableStateOf(prefs.getBoolean(Service.GoogleMeet.name, true)) }
         var telegram by remember { mutableStateOf(prefs.getBoolean("Telegram", true)) }
         var whatsapp by remember { mutableStateOf(prefs.getBoolean("WhatsApp", true)) }
         val installed = remember(revision) { MeetingApp.entries.filter { it.entryPoint(this) != null } }
@@ -138,7 +144,7 @@ class MainActivity : ComponentActivity() {
             directory = if (access) withContext(Dispatchers.IO) {
                 try { loadDirectory() } catch (_: SecurityException) { Directory() }
             } else Directory()
-            if (!directory.videoAvailable && meeting == null) wantsVideo = false
+            if (!directory.videoAvailable && !(meetVideo && directory.meetVideoAvailable) && meeting == null) wantsVideo = false
             loading = false
         }
         val grant = rememberLauncherForActivityResult(RequestPermission()) {
@@ -147,7 +153,7 @@ class MainActivity : ComponentActivity() {
         }
         val signalEnabled = signal && allowed(CALL_PHONE)
         val telegramEnabled = telegram && allowed(CALL_PHONE)
-        val canSwitch = meeting != null || directory.videoAvailable && (signalEnabled || whatsapp || directory.people.any {
+        val canSwitch = meeting != null || (meetVideo && directory.meetVideoAvailable) || directory.videoAvailable && (signalEnabled || whatsapp || directory.people.any {
             telegramEnabled && Service.Telegram in it.videoShortcuts
         })
         val video = wantsVideo && canSwitch
@@ -166,12 +172,12 @@ class MainActivity : ComponentActivity() {
             return overrides[key] ?: overrides[dialed]
         }
         fun choicesFor(dialed: String, target: Person?) =
-            routes(target, signalEnabled, whatsapp, video, preferred(dialed, target), telegram = telegramEnabled)
+            routes(target, signalEnabled, whatsapp, video, preferred(dialed, target), telegram = telegramEnabled, meet = if (video) meetVideo else meetAudio)
         fun routeLabel(dialed: String): String {
             val target = directory.lookup(dialed)
             return choicesFor(dialed, target).firstOrNull()?.title
                 ?: when {
-                    offerMeeting -> CREATE_MEETING
+                    tab == 0 && offerMeeting -> CREATE_MEETING
                     video -> "No video"
                     else -> "${preferred(dialed, target)?.title} unavailable"
                 }
@@ -225,7 +231,7 @@ class MainActivity : ComponentActivity() {
                 Box(Modifier.weight(1f).widthIn(max = 560.dp).fillMaxWidth()) {
                     when {
                         showOverrides -> CallOverrides(directory, overrides, editing, access, loading,
-                            signalEnabled, whatsapp, telegramEnabled, { grant.launch(READ_CONTACTS) }, { editing = it }) { key, choice ->
+                            signalEnabled, whatsapp, telegramEnabled, meetAudio, meetVideo, { grant.launch(READ_CONTACTS) }, { editing = it }) { key, choice ->
                             overridePrefs.edit().putString(key, choice?.name).apply()
                             overrides = if (choice == null) overrides - key else overrides + (key to choice)
                             closeSettingsPage()
@@ -233,11 +239,15 @@ class MainActivity : ComponentActivity() {
                         settings -> Settings(overrides.size, { showOverrides = true }, theme, changeTheme, grid, { enabled ->
                             grid = enabled
                             prefs.edit().putBoolean("favoritesGrid", enabled).apply()
-                        }, signal, whatsapp, telegram, { service, value ->
+                        }, signal, whatsapp, telegram, meetAudio, meetVideo, { enabled ->
+                            meetAudio = enabled
+                            prefs.edit().putBoolean("GoogleMeetAudio", enabled).apply()
+                        }, { service, value ->
                             when (service) {
                                 Service.Signal -> signal = value
                                 Service.WhatsApp -> whatsapp = value
                                 Service.Telegram -> telegram = value
+                                Service.GoogleMeet -> meetVideo = value
                                 Service.Mobile -> Unit
                             }
                             prefs.edit().putBoolean(service.name, value).apply()
@@ -249,7 +259,7 @@ class MainActivity : ComponentActivity() {
                             MeetingSettings(installed, meeting, { app ->
                                 meetingPackage = app?.pkg
                                 prefs.edit().putString("meetingPackage", meetingPackage).apply()
-                                if (app == null && !directory.videoAvailable) wantsVideo = false
+                                if (app == null && !directory.videoAvailable && !(meetVideo && directory.meetVideoAvailable)) wantsVideo = false
                             }, offerMeetings) { enabled ->
                                 offerMeetings = enabled
                                 prefs.edit().putBoolean("offerMeetings", enabled).apply()
@@ -259,7 +269,7 @@ class MainActivity : ComponentActivity() {
                             ::routeLabel,
                             { grant.launch(READ_CONTACTS) }, ::launchCall)
                         tab == 1 && loading -> LinearProgressIndicator(Modifier.fillMaxWidth())
-                        tab == 1 -> Recents(recents, directory, video, buttonSpace, ::launchCall)
+                        tab == 1 -> Recents(recents, directory, video, buttonSpace, ::routeLabel, ::launchCall)
                         else -> Keypad(number, person?.name, selected, loading, access, video,
                             { grant.launch(READ_CONTACTS) }, { number = it }) {
                             launchCall(number)

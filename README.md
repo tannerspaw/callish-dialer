@@ -50,10 +50,10 @@ Contacts and Favorites show the next calling app beside each number label.
 Callish checks for matching contact shortcuts and an accessible Android
 activity. Automatic calling skips disabled and unavailable apps in this order.
 
-| Mode | First | Second | Third | Last |
-| --- | --- | --- | --- | --- |
-| Audio | Signal | WhatsApp | Telegram | Phone |
-| Video | Signal | WhatsApp | Telegram | — |
+| Mode | First | Second | Third | Fourth | Last |
+| --- | --- | --- | --- | --- | --- |
+| Audio | Signal | WhatsApp | Telegram | Google Meet | Phone |
+| Video | Signal | WhatsApp | Telegram | Google Meet | — |
 
 Telegram requires a synced Telegram contact with a matching phone number.
 A shortcut can be stale. Only the receiving app
@@ -61,10 +61,21 @@ can confirm that the other person is still reachable.
 
 Audio is the default. The [floating camera button](docs/screenshots/video.png) appears when both
 Signal and WhatsApp expose usable video shortcuts for saved numbers and at least one service
-is enabled, or when you select a meeting service. In Contacts or Recents, tap the camera to switch to video and the
+is enabled, when Google Meet video is enabled with a matching shortcut, or when you select a meeting service. In Contacts or Recents, tap the camera to switch to video and the
 handset to return to audio. Keypad follows that choice. A number marked **No video** cannot start a
 video call. Callish never substitutes audio for video. The receiving app
 handles its own camera and microphone permissions.
+
+### Direct Google Meet calls
+
+Under **Settings → Automatic calling**, switch **Google Meet audio calls** and
+**Google Meet video calls** on or off independently. A call can ring immediately.
+Direct calls work without choosing a meeting service.
+
+Callish matches phone shortcuts to saved numbers. Email-only shortcuts do not
+qualify. To check a specific number, open **Settings → Call overrides** and
+look under **Google Meet**. For totals, tap **Check Google Meet dialing** in
+Settings. The check runs locally and places no calls.
 
 ### Video meetings
 
@@ -93,7 +104,7 @@ and adds no meeting entries to Recents.
 
 A synced shortcut can remain after someone stops using an app. Open
 **Settings → Call overrides**, search by name or number, select the
-specific number and choose **Signal**, **WhatsApp**, **Telegram** or **Phone**.
+specific number and choose **Signal**, **WhatsApp**, **Telegram**, **Google Meet** or **Phone**.
 Tap **Save**. The rule applies to Contacts, Keypad and redials from Recents.
 
 For the modes it covers, an override uses only the selected service. If it becomes unavailable,

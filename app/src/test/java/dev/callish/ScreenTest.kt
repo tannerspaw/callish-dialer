@@ -39,6 +39,11 @@ class ScreenTest {
         override fun update(uri: Uri, values: ContentValues?, selection: String?, args: Array<out String>?) = 0
         override fun query(uri: Uri, projection: Array<out String>?, selection: String?,
                            args: Array<out String>?, order: String?) = MatrixCursor(projection!!).apply {
+            if (projection.size == 2 && projection[0] == ContactsContract.Data.MIMETYPE) {
+                addRow(arrayOf<Any?>(Phone.CONTENT_ITEM_TYPE, 1L))
+                addRow(arrayOf<Any?>("vnd.android.cursor.item/meet.video", 2L))
+                return@apply
+            }
             if (uri == ContactsContract.RawContacts.CONTENT_URI) {
                 addRow(arrayOf<Any?>(804L, "14155550104"))
                 addRow(arrayOf<Any?>(805L, "14155550999"))
@@ -57,6 +62,20 @@ class ScreenTest {
                         3 -> Phone.TYPE_CUSTOM
                         else -> Phone.TYPE_MOBILE
                     }, if (i % 4 == 3) "Studio" else null, "key$i", i+1))
+                if (i == 0 || i == 1) {
+                    val address = if (i == 0) "+1$n" else "+14155550199"
+                    addRow(arrayOf<Any?>(i+1, name, Service.GoogleMeet.mime, address, 200+i, null, null, 0, null, null, null, i+1))
+                    addRow(arrayOf<Any?>(i+1, name, Service.GoogleMeet.videoMime, "tel:$address", 210+i, null, null, 0, null, null, null, i+1))
+                }
+                if (i == 2) {
+                    addRow(arrayOf<Any?>(3, name, Service.GoogleMeet.mime, null, 202, null, null, 0,
+                        "Meet", "Audio +1 (415) 555-0102", null, 3))
+                    addRow(arrayOf<Any?>(3, name, Service.GoogleMeet.videoMime, "opaque", 212,
+                        "tel:%2B14155550102", null, 0, null, null, null, 3))
+                }
+                if (i == 3) addRow(arrayOf<Any?>(4, name, MEET_EMAIL, "user@example.org", 203, null, null, 0, null, null, null, 4))
+                if (i == 4) addRow(arrayOf<Any?>(5, name, Service.GoogleMeet.mime, "opaque", 204, null, null, 0, null, null, null, 5))
+                if (i == 5) addRow(arrayOf<Any?>(6, name, Service.GoogleMeet.mime, "+14155550105", 205, null, null, 0, null, "+14155550199", null, 6))
                 if (i in 4..5) {
                     addRow(arrayOf<Any?>(i+1, name, Service.Telegram.mime, "98765", 150+i, null, null, 0, null, null, null, 800+i))
                     addRow(arrayOf<Any?>(i+1, name, Service.Telegram.videoMime, "98765", 170+i, null, null, 0, null, null, null, 800+i))
@@ -151,6 +170,109 @@ class ScreenTest {
                 applicationInfo = ApplicationInfo().apply { packageName = pkg; enabled = true }
             }
         })
+    }
+
+    @Test fun checksMeetWithoutLaunching() {
+        val app = RuntimeEnvironment.getApplication()
+        val pkg = MeetingApp.Google.pkg
+        Shadows.shadowOf(app.packageManager).installPackage(android.content.pm.PackageInfo().apply {
+            packageName = pkg
+            versionName = "test"
+            applicationInfo = ApplicationInfo().apply { packageName = pkg }
+        })
+        ShadowContentResolver.registerProviderInternal(ContactsContract.AUTHORITY, Directory().apply { attachInfo(app, null) })
+        registerActivity(Intent(Intent.ACTION_VIEW).setPackage(pkg).setDataAndType(
+            ContentUris.withAppendedId(ContactsContract.Data.CONTENT_URI, 2L),
+            "vnd.android.cursor.item/meet.video"), pkg)
+        val report = app.meetReport()
+        Assert.assertTrue(report, report.contains("meet.video — Accessible"))
+        Assert.assertFalse(report.contains("12025550100"))
+        Assert.assertNull(Shadows.shadowOf(app).nextStartedActivity)
+    }
+
+    @Test fun meetAlternativeFieldsAndReasons() {
+        val app = RuntimeEnvironment.getApplication()
+        ShadowContentResolver.registerProviderInternal(ContactsContract.AUTHORITY, Directory().apply { attachInfo(app, null) })
+        registerHandler(Service.GoogleMeet, false, 200)
+        registerHandler(Service.GoogleMeet, true, 210)
+        val directory = app.loadDirectory()
+        fun contact(i: Int) = directory.lookup("415555010$i")!!
+        Assert.assertEquals(202L, contact(2).shortcuts[Service.GoogleMeet])
+        Assert.assertEquals(212L, contact(2).videoShortcuts[Service.GoogleMeet])
+        Assert.assertEquals("Audio and video available", contact(2).meetStatus())
+        Assert.assertEquals("Only email shortcuts available", contact(3).meetStatus())
+        Assert.assertEquals("Meet number differs from this number", contact(1).meetStatus())
+        for (i in 4..5) Assert.assertEquals("Meet shortcut has no clear phone number", contact(i).meetStatus())
+        Assert.assertEquals("No Meet shortcuts on this contact", contact(6).meetStatus())
+        Assert.assertEquals("4155550102", meetAddress(listOf(null, "(415) 555-0102")))
+        Assert.assertNull(meetAddress(listOf("user+14155550102@example.org")))
+        Assert.assertNull(meetAddress(listOf("tel:+14155550102;ext=2")))
+        Assert.assertNull(Shadows.shadowOf(app).nextStartedActivity)
+    }
+
+    @Test fun meetAudioSwitchPersistsWithoutDisablingVideo() {
+        val app = RuntimeEnvironment.getApplication()
+        Shadows.shadowOf(app).grantPermissions(Manifest.permission.READ_CONTACTS, Manifest.permission.CALL_PHONE)
+        ShadowContentResolver.registerProviderInternal(ContactsContract.AUTHORITY, Directory().apply { attachInfo(app, null) })
+        registerHandler(Service.GoogleMeet, false, 200)
+        registerHandler(Service.GoogleMeet, true, 210)
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            ui.onNodeWithContentDescription("Settings").performClick()
+            ui.onNodeWithText("Google Meet audio calls").performScrollTo().assertIsOn().performClick().assertIsOff()
+            ui.onNodeWithText("Google Meet video calls").performScrollTo().assertIsOn()
+            ui.onNodeWithContentDescription("Back").performClick()
+            scenario.recreate()
+            ui.onNodeWithText("Contacts").performClick()
+            ui.waitUntil(20000) { ui.onAllNodesWithText("Alex Morgan").fetchSemanticsNodes().isNotEmpty() }
+            ui.onNodeWithText("Alex Morgan").performClick()
+            scenario.onActivity {
+                Assert.assertEquals(Intent.ACTION_DIAL, Shadows.shadowOf(it).nextStartedActivity.action)
+            }
+            ui.onNodeWithContentDescription("Switch to video calls").performClick()
+            ui.onNodeWithText("Alex Morgan").performClick()
+            scenario.onActivity {
+                Assert.assertEquals(Service.GoogleMeet.videoMime, Shadows.shadowOf(it).nextStartedActivity.type)
+            }
+        }
+    }
+
+    @Test fun disabledMeetStaysDisabledAfterUpgrade() {
+        val app = RuntimeEnvironment.getApplication()
+        Shadows.shadowOf(app).grantPermissions(Manifest.permission.CALL_PHONE)
+        app.getSharedPreferences("calls", 0).edit().putBoolean("GoogleMeet", false).apply()
+        ActivityScenario.launch(MainActivity::class.java).use {
+            ui.onNodeWithContentDescription("Settings").performClick()
+            ui.onNodeWithText("Google Meet audio calls").performScrollTo().assertIsOff().performClick().assertIsOn()
+            ui.onNodeWithText("Google Meet video calls").performScrollTo().assertIsOff()
+        }
+    }
+
+    @Test fun meetDirectCallsUseMatchingPhoneRowsOnly() {
+        val app = RuntimeEnvironment.getApplication()
+        Shadows.shadowOf(app).grantPermissions(Manifest.permission.READ_CONTACTS, Manifest.permission.CALL_PHONE)
+        ShadowContentResolver.registerProviderInternal(ContactsContract.AUTHORITY, Directory().apply { attachInfo(app, null) })
+        registerHandler(Service.GoogleMeet, false, 200)
+        registerHandler(Service.GoogleMeet, true, 210)
+        val directory = app.loadDirectory()
+        Assert.assertTrue(directory.meetVideoAvailable)
+        Assert.assertTrue(directory.lookup("4155550101")!!.shortcuts.isEmpty())
+        Assert.assertTrue(directory.lookup("4155550101")!!.videoShortcuts.isEmpty())
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            ui.onNodeWithText("Contacts").performClick()
+            ui.waitUntil(20000) { ui.onAllNodesWithText("Mobile  ·  Google Meet").fetchSemanticsNodes().isNotEmpty() }
+            for (video in listOf(false, true)) {
+                if (video) ui.onNodeWithContentDescription("Switch to video calls").performClick()
+                ui.onNodeWithText("Alex Morgan").performClick()
+                scenario.onActivity {
+                    val handoff = Shadows.shadowOf(it).nextStartedActivity
+                    Assert.assertEquals("com.google.android.apps.tachyon", handoff.getPackage())
+                    Assert.assertEquals(Intent.ACTION_VIEW, handoff.action)
+                    Assert.assertEquals("vnd.android.cursor.item/com.google.android.apps.tachyon.phone.meet" +
+                        if (video) "" else ".audio", handoff.type)
+                    Assert.assertEquals("content://com.android.contacts/data/" + if (video) "210" else "200", handoff.dataString)
+                }
+            }
+        }
     }
 
     @Test fun meetingLaunchersNeverReceiveContactDetails() {

@@ -92,7 +92,7 @@ fun Keypad(number: String, name: String?, service: Service?, loading: Boolean, a
                             service == null -> if (video) "No video" else "Unavailable"
                             service == Service.Mobile -> "Open phone"
                             video -> "Video via ${service.title}"
-                            else -> "Call via $service"
+                            else -> "Call via ${service.title}"
                         },
                             fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
                     }

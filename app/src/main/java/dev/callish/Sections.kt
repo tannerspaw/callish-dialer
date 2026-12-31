@@ -139,7 +139,7 @@ fun Contacts(people: List<Person>, grid: Boolean, access: Boolean, loading: Bool
              grant: () -> Unit, call: (String) -> Unit) {
     var query by remember { mutableStateOf("") }
     when {
-        !access -> Empty("Connect contacts", "Find people and their Signal, WhatsApp or Telegram calling shortcuts. Your contacts stay on this device.") {
+        !access -> Empty("Connect contacts", "Find people and their Signal, WhatsApp, Telegram or Google Meet calling shortcuts. Your contacts stay on this device.") {
             Button(grant) { Text("Allow access") }
         }
         loading -> LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -191,7 +191,7 @@ fun Contacts(people: List<Person>, grid: Boolean, access: Boolean, loading: Bool
 }
 
 @Composable
-fun Recents(history: List<Recent>, directory: Directory, video: Boolean, buttonSpace: Dp, call: (String) -> Unit) {
+fun Recents(history: List<Recent>, directory: Directory, video: Boolean, buttonSpace: Dp, routeFor: (String) -> String, call: (String) -> Unit) {
     if (history.isEmpty()) Empty("No recent calls", "Calls you start with Callish will appear here.")
     else LazyColumn(contentPadding = PaddingValues(bottom = buttonSpace)) {
         item { Label("Started with Callish") }
@@ -199,7 +199,7 @@ fun Recents(history: List<Recent>, directory: Directory, video: Boolean, buttonS
             val person = directory.lookup(recent.number)
             val time = DateUtils.getRelativeTimeSpanString(recent.time, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS)
             val route = recent.title + if (recent.video) " video" else ""
-            Entry(person, recent.number, "$route  ·  $time", call, video = video)
+            Entry(person, recent.number, "$route  ·  $time", call, route = "Next: " + routeFor(recent.number), video = video)
         }
     }
 }
@@ -218,9 +218,19 @@ internal fun Group(content: @Composable ColumnScope.() -> Unit) {
 }
 
 @Composable
+private fun MeetSwitch(title: String, checked: Boolean, change: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().toggleable(checked, role = Role.Switch, onValueChange = change)
+        .padding(18.dp, 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(title, Modifier.weight(1f).padding(end = 8.dp), fontSize = 18.sp)
+        Switch(checked, onCheckedChange = null)
+    }
+}
+
+@Composable
 fun Settings(overrideCount: Int, openOverrides: () -> Unit,
              theme: Int, changeTheme: (Int) -> Unit, grid: Boolean, changeGrid: (Boolean) -> Unit,
-             signal: Boolean, whatsapp: Boolean, telegram: Boolean,
+             signal: Boolean, whatsapp: Boolean, telegram: Boolean, meetAudio: Boolean, meetVideo: Boolean,
+             changeMeetAudio: (Boolean) -> Unit,
              toggle: (Service, Boolean) -> Unit, clear: () -> Unit, github: () -> Unit, meetings: @Composable () -> Unit) {
     var confirm by remember { mutableStateOf(false) }
     Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
@@ -250,6 +260,8 @@ fun Settings(overrideCount: Int, openOverrides: () -> Unit,
                     Switch(on, { toggle(service, it) })
                 }
             }
+            MeetSwitch("Google Meet audio calls", meetAudio, changeMeetAudio)
+            MeetSwitch("Google Meet video calls", meetVideo) { toggle(Service.GoogleMeet, it) }
             HorizontalDivider(Modifier.padding(horizontal = 18.dp))
             Row(Modifier.fillMaxWidth().clickable(onClick = openOverrides).padding(18.dp, 14.dp),
                 verticalAlignment = Alignment.CenterVertically) {
@@ -262,6 +274,7 @@ fun Settings(overrideCount: Int, openOverrides: () -> Unit,
             }
         }
         meetings()
+        MeetCheck()
         Label("Privacy")
         Group { Action("Clear recents", R.drawable.delete_outline) { confirm = true } }
         Label("About Callish")

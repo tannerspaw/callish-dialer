@@ -19,7 +19,7 @@ import androidx.compose.ui.unit.*
 
 @Composable
 fun CallOverrides(directory: Directory, saved: Map<String, Service>, editing: String?,
-                  access: Boolean, loading: Boolean, signal: Boolean, whatsapp: Boolean, telegram: Boolean,
+                  access: Boolean, loading: Boolean, signal: Boolean, whatsapp: Boolean, telegram: Boolean, meetAudio: Boolean, meetVideo: Boolean,
                   grant: () -> Unit, edit: (String) -> Unit, save: (String, Service?) -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
     val colors = MaterialTheme.colorScheme
@@ -31,7 +31,8 @@ fun CallOverrides(directory: Directory, saved: Map<String, Service>, editing: St
         val contact = directory.lookup(editing)
         val current = saved[editing]
         var selection by rememberSaveable(editing) { mutableStateOf(current) }
-        val available = routes(contact, signal, whatsapp, telegram = telegram)
+        val available = routes(contact, signal, whatsapp, telegram = telegram, meet = meetAudio) +
+            routes(contact, signal, whatsapp, video = true, telegram = telegram, meet = meetVideo)
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
             horizontalAlignment = Alignment.CenterHorizontally) {
             Avatar(contact?.name, thumbnail(contact?.thumbnail))
@@ -42,7 +43,7 @@ fun CallOverrides(directory: Directory, saved: Map<String, Service>, editing: St
             Spacer(Modifier.height(22.dp))
             Group {
                 Column(Modifier.selectableGroup()) {
-                    for (choice in listOf(null, Service.Signal, Service.WhatsApp, Service.Telegram, Service.Mobile)) {
+                    for (choice in listOf(null, Service.Signal, Service.WhatsApp, Service.Telegram, Service.GoogleMeet, Service.Mobile)) {
                         val enabled = choice == null || choice in available
                         val explanation = when {
                             choice == null -> "Follow the order in Automatic calling"
@@ -50,6 +51,14 @@ fun CallOverrides(directory: Directory, saved: Map<String, Service>, editing: St
                             choice == Service.Signal && !signal -> "Check Signal and Phone access in settings"
                             choice == Service.WhatsApp && !whatsapp -> "WhatsApp is turned off in settings"
                             choice == Service.Telegram && !telegram -> "Check Telegram and Phone access in settings"
+                            choice == Service.GoogleMeet && !meetAudio && !meetVideo -> "Google Meet calls are turned off in settings"
+                            choice == Service.GoogleMeet && contact != null -> when {
+                                !meetAudio && Service.GoogleMeet in contact.shortcuts ->
+                                    if (enabled) "Video only · Audio is off" else "Meet audio is off in settings"
+                                !meetVideo && Service.GoogleMeet in contact.videoShortcuts ->
+                                    if (enabled) "Audio only · Video is off" else "Meet video is off in settings"
+                                else -> contact.meetStatus()
+                            }
                             !enabled -> "No calling shortcut for this number"
                             else -> "Use only ${choice.title} for this number"
                         }

@@ -56,6 +56,18 @@ class RoutingTest {
         }
     }
 
+    @Test fun meetPriorityAndOverrides() {
+        val actions = both.shortcuts + mapOf(Telegram to 3L, GoogleMeet to 4L)
+        val all = both.copy(shortcuts = actions, videoShortcuts = actions)
+        assertEquals(listOf(Signal, WhatsApp, Telegram, GoogleMeet, Mobile), routes(all, true, true))
+        assertEquals(listOf(Signal, WhatsApp, Telegram, GoogleMeet), routes(all, true, true, true))
+        for (video in listOf(true, false)) {
+            assertEquals(listOf(GoogleMeet), routes(all, true, true, video, GoogleMeet))
+            assertEquals(emptyList<Service>(), routes(all, true, true, video, GoogleMeet, meet = false))
+            assertEquals(emptyList<Service>(), routes(both, true, true, video, GoogleMeet))
+        }
+    }
+
     @Test fun unavailableShortcuts() {
         assertEquals(listOf(Mobile), routes(null, true, true))
         assertEquals(listOf(WhatsApp, Mobile),
