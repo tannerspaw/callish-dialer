@@ -269,7 +269,7 @@ class MainActivity : ComponentActivity() {
                             ::routeLabel,
                             { grant.launch(READ_CONTACTS) }, ::launchCall)
                         tab == 1 && loading -> LinearProgressIndicator(Modifier.fillMaxWidth())
-                        tab == 1 -> Recents(recents, directory, video, buttonSpace, ::routeLabel, ::launchCall)
+                        tab == 1 -> Recents(recents, directory, video, buttonSpace, ::launchCall)
                         else -> Keypad(number, person?.name, selected, loading, access, video,
                             { grant.launch(READ_CONTACTS) }, { number = it }) {
                             launchCall(number)

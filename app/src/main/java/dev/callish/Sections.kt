@@ -191,7 +191,7 @@ fun Contacts(people: List<Person>, grid: Boolean, access: Boolean, loading: Bool
 }
 
 @Composable
-fun Recents(history: List<Recent>, directory: Directory, video: Boolean, buttonSpace: Dp, routeFor: (String) -> String, call: (String) -> Unit) {
+fun Recents(history: List<Recent>, directory: Directory, video: Boolean, buttonSpace: Dp, call: (String) -> Unit) {
     if (history.isEmpty()) Empty("No recent calls", "Calls you start with Callish will appear here.")
     else LazyColumn(contentPadding = PaddingValues(bottom = buttonSpace)) {
         item { Label("Started with Callish") }
@@ -199,7 +199,7 @@ fun Recents(history: List<Recent>, directory: Directory, video: Boolean, buttonS
             val person = directory.lookup(recent.number)
             val time = DateUtils.getRelativeTimeSpanString(recent.time, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS)
             val route = recent.title + if (recent.video) " video" else ""
-            Entry(person, recent.number, "$route  ·  $time", call, route = "Next: " + routeFor(recent.number), video = video)
+            Entry(person, recent.number, "$route  ·  $time", call, video = video)
         }
     }
 }

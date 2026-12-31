@@ -640,6 +640,7 @@ class ScreenTest {
             ui.onNodeWithText("Open phone").assertExists()
             tap("Recents")
             ui.waitUntil(10000) { ui.onAllNodesWithText("Ari Chen").fetchSemanticsNodes().isNotEmpty() }
+            ui.onAllNodesWithText("Next:", substring = true).assertCountEquals(0)
             scenario.capture("recents")
             ui.onAllNodesWithText("Ari Chen")[0].performClick()
             assertHandoff(Service.Mobile, "Recents")
